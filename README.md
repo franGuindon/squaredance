@@ -61,3 +61,21 @@ mode** to turn off discoverability, pairability, and the automatic pairing
 agent. It does not disconnect devices that are already connected. The app only
 listens on the local computer; closing it also disables the pairing mode it
 opened.
+
+# Square Dance Project Process
+
+1. Using the Computer Speaker app and my bluetooth record player I record the
+complete album files. I rename these recordings with the album name and side.
+
+1. I also scan the image of the album art.
+
+1. I then use audacity to split the tracks. I add metadata with the album name,
+   track name, track number.
+
+1. I then use this command to add the album art to each track:
+```
+export TRACK=<TRACK MP3 FILE>; ffmpeg -i $TRACK -i <ALBUM JPG/PNG> -c copy -map 0 -map 1 bu.$TRACK && mv bu.$TRACK $TRACK
+```
+
+1. I might complete a batch of these before uploading them to drive and
+   recording the progress in the Control Sheet

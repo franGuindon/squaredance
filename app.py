@@ -371,6 +371,7 @@ def get_bluetooth_capture_source() -> str:
                 and properties.get("api.bluez5.profile") == "a2dp-source"
                 and properties.get("media.class") == "Stream/Output/Audio"
             ):
+                print(properties)
                 capture_sources.append(properties["node.name"])
 
     if not capture_sources:
