@@ -252,6 +252,37 @@ function nextAvailableKeyframeId(keyframes, currentId) {
   return currentId;
 }
 
+function createMotionKeyframe(figure, dancers, keyframeId, selectedDancerIndex, pose, positions) {
+  const savedFrame = figure.motion?.keyframes?.find((frame) => frame.id === keyframeId);
+  const progress = keyframeProgress(figure.motion, keyframeId);
+  const poses = dancers.map((_, dancerIndex) => ({
+    ...MOTION_DEFAULTS,
+    ...(savedFrame?.poses?.[dancerIndex] ??
+      motionPoseAt(figure.motion, dancerIndex, progress)),
+  }));
+  if (selectedDancerIndex >= 0) {
+    poses[selectedDancerIndex] = { ...MOTION_DEFAULTS, ...pose };
+  }
+  return {
+    id: keyframeId,
+    poses,
+    positions: dancers.map((dancer) => {
+      const position = positions.find((item) => item.id === dancer.id)
+        ?? savedFrame?.positions?.find((item) => item.id === dancer.id)
+        ?? figure.positions.find((item) => item.id === dancer.id);
+      return position
+        ? {
+            id: dancer.id,
+            x: position.x,
+            y: position.y ?? 0,
+            z: position.z,
+            facing: position.facing,
+          }
+        : { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 };
+    }),
+  };
+}
+
 function normalizeKeyframes(keyframes) {
   const ordered = [...(Array.isArray(keyframes) ? keyframes : [])]
     .sort((a, b) => (a.id ?? a.time ?? 0) - (b.id ?? b.time ?? 0));
@@ -1024,6 +1055,33 @@ function App() {
     toastTimer.current = window.setTimeout(() => setToast(""), 3200);
   }, []);
 
+  const persistCurrentKeyframe = useCallback((pose, positions) => {
+    if (selectedDancerIndex < 0) return;
+    updateDance((current) => {
+      const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
+      if (figureIndex < 0) return current;
+      const figure = current.figures[figureIndex];
+      const keyframe = createMotionKeyframe(
+        figure,
+        current.dancers,
+        selectedKeyframeId,
+        selectedDancerIndex,
+        pose,
+        positions,
+      );
+      const keyframes = (figure.motion?.keyframes ?? [])
+        .filter((frame) => frame.id !== selectedKeyframeId)
+        .concat(keyframe)
+        .sort((a, b) => a.id - b.id);
+      return {
+        ...current,
+        figures: current.figures.map((item, index) => index === figureIndex
+          ? { ...item, motion: { keyframes } }
+          : item),
+      };
+    });
+  }, [activeFigure.id, selectedDancerIndex, selectedKeyframeId, updateDance]);
+
   useEffect(() => {
     setSaveStatus("Saving…");
     try {
@@ -1054,9 +1112,11 @@ function App() {
   useEffect(() => setControlInputDrafts({}), [selectedDancerId, selectedKeyframeId]);
   useEffect(() => {
     const keyframe = activeFigure.motion?.keyframes?.find((frame) => frame.id === selectedKeyframeId);
+    const progress = keyframeProgress(activeFigure.motion, selectedKeyframeId);
     setDraftPose({
       ...MOTION_DEFAULTS,
-      ...(keyframe?.poses?.[selectedDancerIndex] ?? {}),
+      ...(keyframe?.poses?.[selectedDancerIndex]
+        ?? motionPoseAt(activeFigure.motion, selectedDancerIndex, progress)),
     });
   }, [activeFigure.id, activeFigure.motion, selectedDancerIndex, selectedKeyframeId]);
   useEffect(() => {
@@ -1092,17 +1152,19 @@ function App() {
   }, [activeFigure.counts, activeFigure.id, activeFigure.motion, isPlaying, selectedKeyframeId, tempo]);
 
   const updateCurrentPlacement = useCallback((dancerId, changes) => {
-    setDraftPositions((current) => {
-      const positionIndex = current.findIndex((position) => position.id === dancerId);
-      if (positionIndex >= 0) {
-        return current.map((position, index) =>
-          index === positionIndex ? { ...position, ...changes } : position
-        );
-      }
+    const positionIndex = draftPositions.findIndex((position) => position.id === dancerId);
+    let nextPositions = draftPositions;
+    if (positionIndex >= 0) {
+      nextPositions = draftPositions.map((position, index) =>
+        index === positionIndex ? { ...position, ...changes } : position
+      );
+    } else {
       const fallback = activeFigure.positions.find((position) => position.id === dancerId);
-      return fallback ? [...current, { ...fallback, ...changes }] : current;
-    });
-  }, [activeFigure.positions]);
+      if (fallback) nextPositions = [...draftPositions, { ...fallback, ...changes }];
+    }
+    setDraftPositions(nextPositions);
+    persistCurrentKeyframe(draftPose, nextPositions);
+  }, [activeFigure.positions, draftPose, draftPositions, persistCurrentKeyframe]);
 
   const changeDance = (nextId) => {
     setDanceId(nextId);
@@ -1195,49 +1257,52 @@ function App() {
     announce(`${nextFigure.name} added to the sequence.`);
   };
 
-  const setMotionKeyframe = (pose = draftPose) => {
-    if (selectedDancerIndex < 0) return;
-    updateDance((current) => ({
-      ...current,
-      figures: current.figures.map((figure, index) => {
-        if (index !== stepIndex) return figure;
-        const savedFrame = figure.motion?.keyframes?.find((frame) => frame.id === selectedKeyframeId);
-        const progress = keyframeProgress(figure.motion, selectedKeyframeId);
-        const poses = current.dancers.map((_, dancerIndex) => ({
-          ...MOTION_DEFAULTS,
-          ...(savedFrame?.poses?.[dancerIndex] ??
-            motionPoseAt(figure.motion, dancerIndex, progress)),
-        }));
-        const positions = current.dancers.map((dancer) => {
-          const position = draftPositions.find((item) => item.id === dancer.id)
-            ?? figure.positions.find((item) => item.id === dancer.id);
-          return position
-            ? { id: dancer.id, x: position.x, y: position.y ?? 0, z: position.z, facing: position.facing }
-            : { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 };
-        });
-        poses[selectedDancerIndex] = { ...MOTION_DEFAULTS, ...pose };
-        const keyframes = (figure.motion?.keyframes ?? [])
-          .filter((frame) => frame.id !== selectedKeyframeId)
-          .concat({ id: selectedKeyframeId, poses, positions })
-          .sort((a, b) => a.id - b.id);
-        return { ...figure, motion: { keyframes } };
-      }),
-    }));
+  const addMotionKeyframe = () => {
+    if (nextKeyframeId === selectedKeyframeId) return;
+    const currentFrame = createMotionKeyframe(
+      activeFigure,
+      dance.dancers,
+      selectedKeyframeId,
+      selectedDancerIndex,
+      draftPose,
+      draftPositions,
+    );
+    const nextFrame = { ...currentFrame, id: nextKeyframeId };
+    updateDance((current) => {
+      const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
+      if (figureIndex < 0) return current;
+      const figure = current.figures[figureIndex];
+      const keyframes = (figure.motion?.keyframes ?? [])
+        .filter((frame) => frame.id !== selectedKeyframeId && frame.id !== nextKeyframeId)
+        .concat(currentFrame, nextFrame)
+        .sort((a, b) => a.id - b.id);
+      return {
+        ...current,
+        figures: current.figures.map((item, index) => index === figureIndex
+          ? { ...item, motion: { keyframes } }
+          : item),
+      };
+    });
     setSelectedKeyframeId(nextKeyframeId);
-    setDraftPose({ ...MOTION_DEFAULTS });
+    if (selectedDancerIndex >= 0) {
+      setDraftPose({ ...currentFrame.poses[selectedDancerIndex] });
+    }
+    setDraftPositions(currentFrame.positions);
   };
 
   const selectKeyframe = (keyframeId) => {
     const keyframe = activeFigure.motion?.keyframes?.find((frame) => frame.id === keyframeId);
+    const progress = keyframeProgress(activeFigure.motion, keyframeId);
     setSelectedKeyframeId(keyframeId);
     setDraftPose({
       ...MOTION_DEFAULTS,
-      ...(keyframe?.poses?.[selectedDancerIndex] ?? {}),
+      ...(keyframe?.poses?.[selectedDancerIndex]
+        ?? motionPoseAt(activeFigure.motion, selectedDancerIndex, progress)),
     });
     setDraftPositions(figurePositionsAt(
       activeFigure,
       dance.dancers,
-      keyframeProgress(activeFigure.motion, keyframeId),
+      progress,
     ));
   };
 
@@ -1253,6 +1318,7 @@ function App() {
   const updateMotionControl = (key, value) => {
     const nextPose = { ...draftPose, [key]: Number(value) };
     setDraftPose(nextPose);
+    persistCurrentKeyframe(nextPose, draftPositions);
   };
 
   const groundSelectedModel = (dancerId, requestedY) => {
@@ -1829,7 +1895,7 @@ function App() {
                   {activeFigure.motion?.keyframes?.length ?? 0} frame{activeFigure.motion?.keyframes?.length === 1 ? "" : "s"}
                 </span>
               </summary>
-              <p className="movement-help">Choose an ID with the selector or number field. Edit the selected dancer’s pose and position, then save a snapshot; the editor advances to a fresh ID. Playback blends saved poses and positions in ID order.</p>
+              <p className="movement-help">Choose an ID with the selector or number field. Pose and position edits save to that keyframe automatically. Add keyframe starts the next ID with the current values. Playback blends saved poses and positions in ID order.</p>
               <div className="keyframe-selector">
                 <label htmlFor="keyframe-selector">Select keyframe <strong>ID {selectedKeyframeId}</strong></label>
                 <input id="keyframe-selector" className="range-input" type="range"
@@ -1929,9 +1995,9 @@ function App() {
                 </section>
               ))}
               <button className="keyframe-set-button" type="button"
-                disabled={!selectedDancer || isPlaying || nextKeyframeId === selectedKeyframeId}
-                onClick={() => setMotionKeyframe()}>
-                ＋ Save keyframe #{selectedKeyframeId} and start next
+                disabled={isPlaying || nextKeyframeId === selectedKeyframeId}
+                onClick={addMotionKeyframe}>
+                ＋ Add keyframe #{nextKeyframeId}
               </button>
               <div className="animation-library">
                 <p className="eyebrow">SAVED ANIMATION LIBRARY</p>

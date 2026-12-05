@@ -29,12 +29,12 @@ backend is needed.
   grapevine leg pattern for each figure.
 - In **Custom Motion**, select a keyframe by ID, adjust one dancer's arm,
   elbow, hip swing, outward leg rotation, knee, torso, head, or figure
-  position and facing, then save. Each save stores the
-  dancers' poses and positions as a
-  snapshot and opens a fresh keyframe with the next ID; use the selector or ID
-  field to revisit saved snapshots. Playback blends the saved keyframes in ID
-  order. The position controls include Y; **Set Y position to floor** measures
-  the selected pose and places its lowest point on the floor.
+  position and facing; edits save to the selected keyframe automatically.
+  **Add keyframe** creates the next ID using the current poses and positions.
+  Use the selector or ID field to revisit saved keyframes. Playback blends the
+  saved keyframes in ID order. The position controls include Y;
+  **Set Y position to floor** measures the selected pose and places its lowest
+  point on the floor.
 - Save custom moves in the browser's animation library and insert them as
   figures into any choreography.
 - Play or step through the sequence with tempo-based timing, continuous
