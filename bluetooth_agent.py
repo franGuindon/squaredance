@@ -54,10 +54,12 @@ class BluezPairingAgent(dbus.service.Object):
             self.manager.RegisterAgent(AGENT_PATH, AGENT_CAPABILITY)
             try:
                 self.manager.RequestDefaultAgent(AGENT_PATH)
+                logging.info("Registered the default BlueZ audio pairing agent")
             except dbus.DBusException:
                 self.manager.UnregisterAgent(AGENT_PATH)
                 raise
         except dbus.DBusException:
+            logging.exception("Could not register the BlueZ audio pairing agent")
             self.paired_signal.remove()
             self.loop.quit()
             self.loop_thread.join(timeout=2)
@@ -71,12 +73,27 @@ class BluezPairingAgent(dbus.service.Object):
         invalidated: dbus.Array,
         path: str,
     ) -> None:
-        if interface != "org.bluez.Device1" or not bool(changed.get("Paired", False)):
+        if interface != "org.bluez.Device1":
+            return
+        if "Connected" in changed:
+            logging.info(
+                "Bluetooth device %s connected state changed to %s",
+                path,
+                bool(changed["Connected"]),
+            )
+        if "ServicesResolved" in changed:
+            logging.info(
+                "Bluetooth device %s services resolved: %s",
+                path,
+                bool(changed["ServicesResolved"]),
+            )
+        if not bool(changed.get("Paired", False)):
             return
         try:
             device = self.bus.get_object(BLUEZ_SERVICE, path)
             properties = dbus.Interface(device, "org.freedesktop.DBus.Properties")
             properties.Set("org.bluez.Device1", "Trusted", dbus.Boolean(True))
+            logging.info("Trusted newly paired Bluetooth device %s", path)
         except dbus.DBusException:
             logging.exception("Could not trust newly paired Bluetooth audio device %s", path)
 
@@ -111,7 +128,11 @@ class BluezPairingAgent(dbus.service.Object):
     @dbus.service.method(AGENT_INTERFACE, in_signature="os", out_signature="")
     def AuthorizeService(self, device: str, uuid: str) -> None:
         if str(uuid).lower() not in ALLOWED_AUDIO_SERVICES:
+            logging.warning(
+                "Rejected non-audio Bluetooth service %s for device %s", uuid, device
+            )
             raise PairingRejected(f"Bluetooth service {uuid} is not an audio profile.")
+        logging.info("Authorized Bluetooth audio service %s for device %s", uuid, device)
 
     @dbus.service.method(AGENT_INTERFACE, in_signature="", out_signature="")
     def Cancel(self) -> None:

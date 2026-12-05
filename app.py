@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import logging
 import os
 import re
 import signal
@@ -14,10 +15,11 @@ import subprocess
 import threading
 import time
 import wave
+from logging.handlers import RotatingFileHandler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -38,16 +40,52 @@ RECORDING_PROCESS: subprocess.Popen[bytes] | None = None
 RECORDING_PATH: Path | None = None
 LAST_RECORDING_PATH: Path | None = None
 RECORDING_ERROR: str | None = None
+LOG_FILE_PATH: Path | None = None
+LOGGER = logging.getLogger("computer_speaker")
 
 
 class AppError(Exception):
     """An expected failure while controlling the system Bluetooth/audio stack."""
 
 
+def log_file_path() -> Path:
+    return Path.home() / ".local" / "state" / "computer-speaker" / "app.log"
+
+
+def configure_logging() -> None:
+    global LOG_FILE_PATH
+    LOG_FILE_PATH = log_file_path()
+    LOG_FILE_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    LOG_FILE_PATH.parent.chmod(0o700)
+    handler = RotatingFileHandler(
+        LOG_FILE_PATH, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+    )
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    handler.setLevel(logging.DEBUG)
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    root_logger.addHandler(handler)
+    LOGGER.setLevel(logging.DEBUG)
+    LOG_FILE_PATH.chmod(0o600)
+    LOGGER.info("Logging to %s", LOG_FILE_PATH)
+
+
+def read_recent_logs(max_lines: int = 200) -> str:
+    path = LOG_FILE_PATH or log_file_path()
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return ""
+    return "\n".join(lines[-max_lines:])
+
+
 def run_command(
     command: list[str], *, timeout: int = 12, input_text: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     if shutil.which(command[0]) is None:
+        LOGGER.error("Required command is missing: %s", command[0])
         raise AppError(f"Required system command not found: {command[0]}")
     try:
         result = subprocess.run(
@@ -59,11 +97,19 @@ def run_command(
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
+        LOGGER.warning("Command timed out after %ss: %s", timeout, command)
         raise AppError(f"{command[0]} did not respond in time.") from exc
     except OSError as exc:
+        LOGGER.error("Could not run command %s: %s", command, exc)
         raise AppError(f"Could not run {command[0]}: {exc}") from exc
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
+        LOGGER.warning(
+            "Command failed (exit %s): %s; output: %s",
+            result.returncode,
+            command,
+            detail,
+        )
         raise AppError(detail or f"{command[0]} exited with status {result.returncode}.")
     return result
 
@@ -263,23 +309,52 @@ def get_devices() -> list[dict[str, Any]]:
 
 
 def connect_device(address: str) -> dict[str, Any]:
+    LOGGER.info("Bluetooth connection requested for %s", address)
     if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address):
+        LOGGER.warning("Rejected connection request with invalid device address")
         raise AppError("Invalid Bluetooth device address.")
-    devices = get_devices()
+    try:
+        devices = get_devices()
+    except AppError as exc:
+        LOGGER.error("Could not inspect paired devices before connecting: %s", exc)
+        raise
     device = next(
         (item for item in devices if item["address"].lower() == address.lower()),
         None,
     )
     if device is None:
+        LOGGER.warning("Device %s is not paired", address)
         raise AppError("Pair this device first, then connect it from this app.")
     if device.get("audio_role") == "sink":
+        LOGGER.warning(
+            "Cannot connect %s (%s): it only advertises an A2DP receiver profile",
+            device["name"],
+            address,
+        )
         raise AppError(
             f"{device['name']} is advertising an A2DP receiver profile. To send "
             "audio to this computer, switch it to Bluetooth transmit/source mode."
         )
-    bluetooth("trust", address)
-    run_command(["bluetoothctl", "--timeout", "30", "connect", address], timeout=35)
-    status = get_status()
+    LOGGER.info(
+        "Connecting to %s (%s), advertised audio role: %s",
+        device["name"],
+        address,
+        device.get("audio_role") or "unknown",
+    )
+    try:
+        bluetooth("trust", address)
+        result = run_command(
+            ["bluetoothctl", "--timeout", "30", "connect", address], timeout=35
+        )
+        LOGGER.debug(
+            "bluetoothctl connect output for %s: %s",
+            address,
+            (result.stdout or result.stderr).strip(),
+        )
+        status = get_status()
+    except AppError as exc:
+        LOGGER.error("Connection attempt for %s failed: %s", address, exc)
+        raise
     connected = next(
         (
             item
@@ -289,10 +364,14 @@ def connect_device(address: str) -> dict[str, Any]:
         None,
     )
     if connected is None or not connected["connected"]:
+        LOGGER.warning(
+            "Connection attempt for %s completed without a connected device", address
+        )
         raise AppError(
             "Bluetooth did not establish a connection. Confirm the phone supports "
             "Bluetooth audio playback to a computer, then try again."
         )
+    LOGGER.info("Bluetooth connection established with %s (%s)", device["name"], address)
     return status
 
 
@@ -371,7 +450,7 @@ def get_bluetooth_capture_source() -> str:
                 and properties.get("api.bluez5.profile") == "a2dp-source"
                 and properties.get("media.class") == "Stream/Output/Audio"
             ):
-                print(properties)
+                LOGGER.debug("Selected Bluetooth capture node properties: %s", properties)
                 capture_sources.append(properties["node.name"])
 
     if not capture_sources:
@@ -746,6 +825,17 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._static_file("style.css", "text/css; charset=utf-8")
         elif path == "/app.js":
             self._static_file("app.js", "text/javascript; charset=utf-8")
+        elif path == "/api/logs":
+            try:
+                self._json(
+                    {
+                        "path": str(LOG_FILE_PATH or log_file_path()),
+                        "logs": read_recent_logs(),
+                    }
+                )
+            except OSError as exc:
+                LOGGER.error("Could not read diagnostic log: %s", exc)
+                self._json({"error": f"Could not read diagnostic log: {exc}"}, 503)
         elif path == "/api/status":
             try:
                 self._json(get_status())
@@ -769,7 +859,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             elif path == "/api/recording/stop":
                 self._json(stop_recording())
             elif path.startswith("/api/device/") and path.endswith("/connect"):
-                address = path.removeprefix("/api/device/").removesuffix("/connect")
+                address = unquote(
+                    path.removeprefix("/api/device/").removesuffix("/connect")
+                )
                 self._json(connect_device(address))
             else:
                 self._json({"error": "Not found."}, 404)
@@ -787,6 +879,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "localhost"}:
         parser.error("For safety, the app can only listen on the local computer.")
+    configure_logging()
     server = ThreadingHTTPServer((args.host, args.port), RequestHandler)
     print(f"Computer Speaker is ready at http://{args.host}:{server.server_port}")
     try:

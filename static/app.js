@@ -12,6 +12,11 @@ const feedback = document.querySelector("#feedback");
 const deviceList = document.querySelector("#device-list");
 const outputList = document.querySelector("#output-list");
 const pairingNote = document.querySelector("#pairing-note");
+const diagnosticsPanel = document.querySelector("#diagnostics-panel");
+const diagnosticsLog = document.querySelector("#diagnostics-log");
+const diagnosticsMessage = document.querySelector("#diagnostics-message");
+const refreshLogsButton = document.querySelector("#refresh-logs-button");
+const copyLogsButton = document.querySelector("#copy-logs-button");
 
 function item(text, className = "") {
   const li = document.createElement("li");
@@ -138,6 +143,22 @@ async function refreshStatus() {
   }
 }
 
+async function loadDiagnostics() {
+  diagnosticsMessage.textContent = "Loading recent logs…";
+  try {
+    const response = await fetch("/api/logs", { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not read diagnostic logs.");
+    diagnosticsLog.textContent = result.logs || "No diagnostic events have been logged yet.";
+    diagnosticsMessage.textContent = `Log file: ${result.path}`;
+    return true;
+  } catch (error) {
+    diagnosticsMessage.textContent = error.message;
+    diagnosticsLog.textContent = "Could not load diagnostic logs.";
+    return false;
+  }
+}
+
 async function sendAction(path, successMessage) {
   startButton.disabled = true;
   stopButton.disabled = true;
@@ -189,6 +210,21 @@ stopButton.addEventListener("click", () =>
   sendAction("/api/speaker/stop", "Speaker mode and new pairing are off. Existing connections are left untouched.")
 );
 refreshButton.addEventListener("click", refreshStatus);
+diagnosticsPanel.addEventListener("toggle", () => {
+  if (diagnosticsPanel.open) loadDiagnostics();
+});
+refreshLogsButton.addEventListener("click", loadDiagnostics);
+copyLogsButton.addEventListener("click", async () => {
+  try {
+    if (!diagnosticsLog.textContent || diagnosticsLog.textContent.startsWith("Open this panel")) {
+      if (!(await loadDiagnostics())) return;
+    }
+    await navigator.clipboard.writeText(diagnosticsLog.textContent);
+    diagnosticsMessage.textContent = "Logs copied to clipboard.";
+  } catch (error) {
+    diagnosticsMessage.textContent = `Could not copy logs: ${error.message}`;
+  }
+});
 recordStartButton.addEventListener("click", () =>
   sendRecordingAction("/api/recording/start", "Recording started.")
 );

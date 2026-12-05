@@ -62,6 +62,12 @@ agent. It does not disconnect devices that are already connected. The app only
 listens on the local computer; closing it also disables the pairing mode it
 opened.
 
+For intermittent Bluetooth problems, open **Connection diagnostics** in the
+app to inspect or copy recent logs. Logs include pairing and connection
+attempts, Bluetooth command failures, and the `bluetoothctl connect` output.
+They are kept in `~/.local/state/computer-speaker/app.log` with rotation and
+local-only file permissions; review device names and addresses before sharing.
+
 # Square Dance Project Process
 
 1. Using the Computer Speaker app and my bluetooth record player I record the

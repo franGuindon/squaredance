@@ -85,6 +85,19 @@
         </div>
       </section>
 
+      <section class="diagnostics detail-card" aria-label="Connection diagnostics">
+        <details id="diagnostics-panel">
+          <summary>Connection diagnostics</summary>
+          <p class="diagnostics-note">Recent app logs are stored locally at <code>~/.local/state/computer-speaker/app.log</code>. Review them before sharing; they may include Bluetooth device names and addresses.</p>
+          <div class="button-row">
+            <button id="refresh-logs-button" class="text-button" type="button">Refresh logs</button>
+            <button id="copy-logs-button" class="text-button" type="button">Copy logs</button>
+          </div>
+          <p id="diagnostics-message" class="diagnostics-note" role="status"></p>
+          <pre id="diagnostics-log" class="diagnostics-log">Open this panel to load recent logs.</pre>
+        </details>
+      </section>
+
       <footer>
         <span>While speaker mode is on, this computer advertises a loudspeaker identity and accepts Bluetooth audio pairing. System approval may be required.</span>
         <span id="pairing-note"></span>

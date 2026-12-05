@@ -1,7 +1,10 @@
+import json
 import tempfile
+import threading
 import unittest
 import wave
 from pathlib import Path
+from urllib.request import Request, urlopen
 from unittest.mock import call, patch
 
 import app
@@ -115,6 +118,54 @@ class AppTests(unittest.TestCase):
                 call("hci0", 0x7C010C),
             ],
         )
+
+    def test_read_recent_logs_returns_only_the_requested_trailing_lines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.log"
+            path.write_text("first\nsecond\nthird\n", encoding="utf-8")
+            with patch.object(app, "LOG_FILE_PATH", path):
+                self.assertEqual(app.read_recent_logs(2), "second\nthird")
+
+    def test_logs_endpoint_returns_recent_logs_and_file_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "app.log"
+            path.write_text("connection failed\n", encoding="utf-8")
+            with patch.object(app, "LOG_FILE_PATH", path):
+                server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.RequestHandler)
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    with urlopen(
+                        f"http://127.0.0.1:{server.server_port}/api/logs"
+                    ) as response:
+                        result = json.load(response)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join()
+        self.assertEqual(result["logs"], "connection failed")
+        self.assertEqual(result["path"], str(path))
+
+    def test_device_connect_endpoint_decodes_encoded_bluetooth_address(self):
+        address = "45:B0:83:D1:9A:CF"
+        encoded_address = address.replace(":", "%3A")
+        with app.ThreadingHTTPServer(("127.0.0.1", 0), app.RequestHandler) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                request = Request(
+                    f"http://127.0.0.1:{server.server_port}"
+                    f"/api/device/{encoded_address}/connect",
+                    method="POST",
+                )
+                with patch("app.connect_device", return_value={"connected": True}) as connect:
+                    with urlopen(request) as response:
+                        result = json.load(response)
+            finally:
+                server.shutdown()
+                thread.join()
+        connect.assert_called_once_with(address)
+        self.assertEqual(result, {"connected": True})
 
     def test_failed_speaker_class_change_keeps_original_class(self):
         with patch("app.get_hci_adapter", return_value=("hci0", 0x7C010C)):
@@ -247,9 +298,9 @@ class AppTests(unittest.TestCase):
                         ]
                     }
                     with patch("app.get_status", return_value=status):
-                        self.assertEqual(
-                            app.connect_device(address), status
-                        )
+                        with self.assertLogs("computer_speaker", level="INFO") as logs:
+                            self.assertEqual(app.connect_device(address), status)
+        self.assertTrue(any("connection established" in message for message in logs.output))
         bluetooth.assert_called_once_with("trust", address)
         run_command.assert_called_once_with(
             ["bluetoothctl", "--timeout", "30", "connect", address], timeout=35
