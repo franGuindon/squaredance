@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 const STORAGE_KEY = "step-by-step.dances.v1";
 const MOVE_STORAGE_KEY = "step-by-step.moves.v1";
 const MAX_KEYFRAME_ID = 9999;
-const FLOOR_LEVEL = -0.07;
+const FLOOR_LEVEL = 0;
 const STYLES = ["Square dance", "Folk dance", "Reel", "English country"];
 const MOTION_DEFAULTS = {
   leftArmLift: 0,
@@ -25,17 +25,6 @@ const MOTION_DEFAULTS = {
   torsoLean: 0,
   torsoTwist: 0,
   headTilt: 0,
-  bounce: 0,
-};
-const BOUNCE_CONTROL = {
-  group: "Body",
-  key: "bounce",
-  label: "Y lift",
-  min: -100,
-  max: 25,
-  step: 0.1,
-  precision: 1,
-  unit: "cm",
 };
 const MOTION_CONTROLS = [
   { group: "Arms", key: "leftArmLift", label: "Left arm lift", min: -120, max: 130, unit: "°" },
@@ -53,10 +42,20 @@ const MOTION_CONTROLS = [
   { group: "Body", key: "torsoLean", label: "Torso lean", min: -45, max: 45, unit: "°" },
   { group: "Body", key: "torsoTwist", label: "Torso twist", min: -90, max: 90, unit: "°" },
   { group: "Body", key: "headTilt", label: "Head tilt", min: -35, max: 35, unit: "°" },
-  BOUNCE_CONTROL,
 ];
+const Y_POSITION_CONTROL = {
+  key: "positionY",
+  field: "y",
+  label: "Y position",
+  min: -1,
+  max: 1.5,
+  step: 0.001,
+  precision: 3,
+  unit: "m",
+};
 const PLACEMENT_CONTROLS = [
   { key: "positionX", field: "x", label: "X position", min: -3.8, max: 3.8, step: 0.1, precision: 1, unit: "m" },
+  Y_POSITION_CONTROL,
   { key: "positionZ", field: "z", label: "Z position", min: -2.7, max: 2.7, step: 0.1, precision: 1, unit: "m" },
   { key: "positionFacing", field: "facing", label: "Facing (Y rotation)", min: 0, max: 359, step: 1, precision: 0, unit: "°" },
 ];
@@ -133,6 +132,7 @@ function homePlaces(dancers) {
     return {
       id: dancer.id,
       x: place.x + row * 0.65,
+      y: 0,
       z: place.z + row * 0.45,
       facing: place.facing,
     };
@@ -198,6 +198,7 @@ function motionPositionAt(motion, dancerId, fallback, progress) {
     ...fallback,
     id: dancerId,
     x: THREE.MathUtils.lerp(firstPosition.x ?? fallback.x, secondPosition.x ?? fallback.x, easedAmount),
+    y: THREE.MathUtils.lerp(firstPosition.y ?? fallback.y ?? 0, secondPosition.y ?? fallback.y ?? 0, easedAmount),
     z: THREE.MathUtils.lerp(firstPosition.z ?? fallback.z, secondPosition.z ?? fallback.z, easedAmount),
     facing: THREE.MathUtils.euclideanModulo(
       THREE.MathUtils.radToDeg(firstFacing + facingDelta * easedAmount),
@@ -208,40 +209,22 @@ function motionPositionAt(motion, dancerId, fallback, progress) {
 
 function figurePositionsAt(figure, dancers, progress) {
   return dancers.map((dancer) => {
-    const fallback = figure.positions.find((position) => position.id === dancer.id)
+    const basePosition = figure.positions.find((position) => position.id === dancer.id)
       ?? { id: dancer.id, x: 0, z: 0, facing: 0 };
+    const fallback = { ...basePosition, y: basePosition.y ?? 0 };
     return motionPositionAt(figure.motion, dancer.id, fallback, progress);
   });
 }
 
-function getYLiftForFloor(model, floorLevel) {
-  const originalY = model.position.y;
-  const probeLift = 0.1;
-  const measureLowestPoint = (lift) => {
-    model.position.y = lift;
-    model.updateWorldMatrix(true, true);
-    model.traverse((node) => {
-      if (node.isSkinnedMesh) node.skeleton.update();
-    });
-    return new THREE.Box3().setFromObject(model, true).min.y;
-  };
-  let minAtZero;
-  let minAtProbe;
-  try {
-    minAtZero = measureLowestPoint(0);
-    minAtProbe = measureLowestPoint(probeLift);
-  } finally {
-    model.position.y = originalY;
-    model.updateWorldMatrix(true, true);
-    model.traverse((node) => {
-      if (node.isSkinnedMesh) node.skeleton.update();
-    });
-  }
-  const liftResponse = (minAtProbe - minAtZero) / probeLift;
-  if (!Number.isFinite(minAtZero) || !Number.isFinite(liftResponse) || Math.abs(liftResponse) < 1e-6) {
-    return null;
-  }
-  return ((floorLevel - minAtZero) / liftResponse) * 100;
+function getYPositionForFloor(positioner, model, floorLevel) {
+  const originalY = positioner.position.y;
+  positioner.updateWorldMatrix(true, true);
+  model.traverse((node) => {
+    if (node.isSkinnedMesh) node.skeleton.update();
+  });
+  const lowestY = new THREE.Box3().setFromObject(model, true).min.y;
+  if (!Number.isFinite(lowestY)) return null;
+  return originalY + floorLevel - lowestY;
 }
 
 function keyframeProgress(motion, keyframeId) {
@@ -375,6 +358,7 @@ function validDances(value) {
               position &&
               typeof position.id === "string" &&
               Number.isFinite(position.x) &&
+              (position.y == null || Number.isFinite(position.y)) &&
               Number.isFinite(position.z) &&
               Number.isFinite(position.facing)
             )
@@ -383,6 +367,28 @@ function validDances(value) {
       ))
     )
   );
+}
+
+function normalizeFigureKeyframes(figure, dancers) {
+  return normalizeKeyframes(figure.motion.keyframes).map((frame) => ({
+    ...frame,
+    poses: frame.poses.map((pose) => {
+      const { bounce: _legacyBounce, ...normalizedPose } = pose;
+      return normalizedPose;
+    }),
+    positions: dancers.map((dancer, index) => {
+      const base = figure.positions.find((position) => position.id === dancer.id)
+        ?? { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 };
+      const saved = frame.positions?.find((position) => position.id === dancer.id);
+      const legacyBounce = Number(frame.poses[index]?.bounce ?? 0);
+      return {
+        ...base,
+        ...saved,
+        id: dancer.id,
+        y: saved?.y ?? (base.y ?? 0) + (Number.isFinite(legacyBounce) ? legacyBounce / 100 : 0),
+      };
+    }),
+  }));
 }
 
 function loadDances() {
@@ -397,7 +403,10 @@ function loadDances() {
           figures: dance.figures.map((figure) => figure.motion
             ? {
                 ...figure,
-                motion: { ...figure.motion, keyframes: normalizeKeyframes(figure.motion.keyframes) },
+                motion: {
+                  ...figure.motion,
+                  keyframes: normalizeFigureKeyframes(figure, dance.dancers),
+                },
               }
             : figure),
         })),
@@ -427,7 +436,15 @@ function loadSavedMoves() {
         frame &&
         Number.isFinite(frame.id ?? frame.time) &&
         Array.isArray(frame.poses) &&
-        frame.poses.every((pose) => pose && typeof pose === "object")
+        frame.poses.every((pose) => pose && typeof pose === "object") &&
+        (frame.positions == null || (
+          Array.isArray(frame.positions) &&
+          frame.positions.every((position) =>
+            position &&
+            typeof position.id === "string" &&
+            Number.isFinite(position.y)
+          )
+        ))
       )
     )) {
       return {
@@ -527,14 +544,14 @@ function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorP
         <planeGeometry args={[9.4, 7]} />
         <meshStandardMaterial color="#eee8dd" roughness={0.96} />
       </mesh>
-      <gridHelper args={[9, 18, "#c8bdad", "#ddd4c6"]} position={[0, -0.05, 0]} />
+      <gridHelper args={[9, 18, "#c8bdad", "#ddd4c6"]} position={[0, 0, 0]} />
       <group position={[-3.55, 0.02, 2.45]}>
         <axesHelper args={[0.8]} />
         <Html position={[0.92, 0, 0]} center className="floor-axis-label"><span className="axis-x">X</span></Html>
         <Html position={[0, 0.92, 0]} center className="floor-axis-label"><span className="axis-y">Y</span></Html>
         <Html position={[0, 0, 0.92]} center className="floor-axis-label"><span className="axis-z">Z</span></Html>
       </group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.025, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
         <ringGeometry args={[2.8, 2.83, 80]} />
         <meshBasicMaterial color="#c6a783" transparent opacity={0.7} />
       </mesh>
@@ -728,7 +745,12 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       Math.sin(targetAngle - current.rotation.y),
       Math.cos(targetAngle - current.rotation.y),
     );
-    const distance = Math.hypot(place.x - current.position.x, place.z - current.position.z);
+    const targetY = place.y ?? 0;
+    const distance = Math.hypot(
+      place.x - current.position.x,
+      targetY - current.position.y,
+      place.z - current.position.z,
+    );
     if (distance < 0.025 && Math.abs(angleDelta) < 0.025) {
       motion.current = null;
       return;
@@ -741,20 +763,22 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     );
     motion.current = {
       fromX: current.position.x,
+      fromY: current.position.y,
       fromZ: current.position.z,
       toX: place.x,
+      toY: targetY,
       toZ: place.z,
       fromAngle: current.rotation.y,
       toAngle: current.rotation.y + angleDelta,
       duration,
       elapsed: 0,
     };
-  }, [gait, place.facing, place.x, place.z]);
+  }, [gait, place.facing, place.x, place.y, place.z]);
 
   useFrame((_, delta) => {
     if (!group.current) return;
     if (!initialized.current) {
-      group.current.position.set(place.x, 0, place.z);
+      group.current.position.set(place.x, place.y ?? 0, place.z);
       group.current.rotation.y = THREE.MathUtils.degToRad(place.facing);
       initialized.current = true;
     }
@@ -767,11 +791,11 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     let walking = false;
     if (isPlaying && hasKeyframedPosition) {
       const position = motionPositionAt(customMotion, dancer.id, place, progress);
-      current.position.set(position.x, 0, position.z);
+      current.position.set(position.x, position.y ?? 0, position.z);
       current.rotation.y = THREE.MathUtils.degToRad(position.facing);
       motion.current = null;
     } else if (dragging.current) {
-      current.position.set(place.x, 0, place.z);
+      current.position.set(place.x, place.y ?? 0, place.z);
       current.rotation.y = THREE.MathUtils.degToRad(place.facing);
       motion.current = null;
     } else if (movement) {
@@ -782,17 +806,20 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
         : 1 - ((-2 * progress + 2) ** 3) / 2;
       current.position.set(
         THREE.MathUtils.lerp(movement.fromX, movement.toX, eased),
-        0,
+        THREE.MathUtils.lerp(movement.fromY, movement.toY, eased),
         THREE.MathUtils.lerp(movement.fromZ, movement.toZ, eased),
       );
       current.rotation.y = THREE.MathUtils.lerp(movement.fromAngle, movement.toAngle, eased);
       if (progress === 1) {
         motion.current = null;
-      } else {
+      } else if (
+        Math.hypot(movement.toX - movement.fromX, movement.toZ - movement.fromZ) >= 0.025 ||
+        Math.abs(movement.toAngle - movement.fromAngle) >= 0.025
+      ) {
         walking = true;
       }
     } else {
-      current.position.set(place.x, 0, place.z);
+      current.position.set(place.x, place.y ?? 0, place.z);
       current.rotation.y = THREE.MathUtils.degToRad(place.facing);
     }
 
@@ -814,7 +841,6 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       activeAction.current = nextAction;
     }
     mixer.update(delta);
-    if (bodyRig.current) bodyRig.current.position.y = scriptedPose.bounce / 100;
     for (const [hand, side, armRef, forearmRef] of [
       ["left", -1, "upperarm_l", "lowerarm_l"],
       ["right", 1, "upperarm_r", "lowerarm_r"],
@@ -866,7 +892,7 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     if (handledGroundRequest.current !== groundRequestId) {
       handledGroundRequest.current = groundRequestId;
       if (selected && !isPlaying && bodyRig.current) {
-        onGround(dancer.id, getYLiftForFloor(bodyRig.current, FLOOR_LEVEL));
+        onGround(dancer.id, getYPositionForFloor(group.current, bodyRig.current, FLOOR_LEVEL));
       }
     }
     if (dragging.current) invalidate();
@@ -1186,8 +1212,8 @@ function App() {
           const position = draftPositions.find((item) => item.id === dancer.id)
             ?? figure.positions.find((item) => item.id === dancer.id);
           return position
-            ? { id: dancer.id, x: position.x, z: position.z, facing: position.facing }
-            : { id: dancer.id, x: 0, z: 0, facing: 0 };
+            ? { id: dancer.id, x: position.x, y: position.y ?? 0, z: position.z, facing: position.facing }
+            : { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 };
         });
         poses[selectedDancerIndex] = { ...MOTION_DEFAULTS, ...pose };
         const keyframes = (figure.motion?.keyframes ?? [])
@@ -1229,29 +1255,29 @@ function App() {
     setDraftPose(nextPose);
   };
 
-  const groundSelectedModel = (dancerId, requestedBounce) => {
+  const groundSelectedModel = (dancerId, requestedY) => {
     if (dancerId !== selectedDancerId) return;
-    if (!Number.isFinite(requestedBounce)) {
+    if (!Number.isFinite(requestedY)) {
       announce("Could not measure the model's lowest point.");
       return;
     }
-    const roundedBounce = Number(requestedBounce.toFixed(BOUNCE_CONTROL.precision));
-    const bounce = THREE.MathUtils.clamp(
-      roundedBounce,
-      BOUNCE_CONTROL.min,
-      BOUNCE_CONTROL.max,
+    const roundedY = Number(requestedY.toFixed(Y_POSITION_CONTROL.precision));
+    const y = THREE.MathUtils.clamp(
+      roundedY,
+      Y_POSITION_CONTROL.min,
+      Y_POSITION_CONTROL.max,
     );
-    updateMotionControl("bounce", bounce);
+    updateCurrentPlacement(dancerId, { y });
     setControlInputDrafts((current) => {
       const next = { ...current };
-      delete next.bounce;
+      delete next[Y_POSITION_CONTROL.key];
       return next;
     });
-    if (Math.abs(bounce - requestedBounce) > 0.05) {
-      announce("The required Y lift is outside the available range; the value was clamped.");
+    if (Math.abs(y - requestedY) > 0.0005) {
+      announce("The required Y position is outside the available range; the value was clamped.");
       return;
     }
-    announce(`Y lift set to ${bounce.toFixed(1)} cm so the model rests on the floor.`);
+    announce(`Y position set to ${y.toFixed(Y_POSITION_CONTROL.precision)} m so the model rests on the floor.`);
   };
 
   const updateMotionControlFromSlider = (control, value) => {
@@ -1330,6 +1356,7 @@ function App() {
       announce("Add at least one keyframe before saving an animation.");
       return;
     }
+    const basePositions = draftPositions.length ? draftPositions : activeFigure.positions;
     const move = {
       id: makeId(),
       name,
@@ -1338,9 +1365,15 @@ function App() {
       gait: activeFigure.gait ?? "walk",
       keyframes: keyframes.map((frame) => ({
         id: frame.id,
-        poses: dance.dancers.map((_, index) => ({
-          ...MOTION_DEFAULTS,
-          ...(frame.poses[index] ?? {}),
+        poses: dance.dancers.map((_, index) => {
+          const { bounce: _legacyBounce, ...pose } = frame.poses[index] ?? {};
+          return { ...MOTION_DEFAULTS, ...pose };
+        }),
+        positions: dance.dancers.map((dancer) => ({
+          id: dancer.id,
+          y: frame.positions?.find((position) => position.id === dancer.id)?.y
+            ?? basePositions.find((position) => position.id === dancer.id)?.y
+            ?? 0,
         })),
       })),
     };
@@ -1353,6 +1386,12 @@ function App() {
   const insertSavedMove = () => {
     const move = savedMoves.find((item) => item.id === selectedMoveId);
     if (!move) return;
+    if (move.keyframes.length === 0) {
+      announce("This saved animation has no keyframes to insert.");
+      return;
+    }
+    const basePositions = draftPositions.length ? draftPositions : activeFigure.positions;
+    const firstFrame = move.keyframes[0];
     const nextFigure = {
       id: makeId(),
       name: move.name,
@@ -1366,10 +1405,23 @@ function App() {
       motion: {
         keyframes: move.keyframes.map((frame) => ({
           id: frame.id,
-          poses: dance.dancers.map((_, index) => ({
-            ...MOTION_DEFAULTS,
-            ...(frame.poses[index] ?? {}),
-          })),
+          poses: dance.dancers.map((_, index) => {
+            const { bounce: _legacyBounce, ...pose } = frame.poses[index] ?? {};
+            return { ...MOTION_DEFAULTS, ...pose };
+          }),
+          positions: dance.dancers.map((dancer, index) => {
+            const base = basePositions.find((position) => position.id === dancer.id)
+              ?? { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 };
+            const storedY = frame.positions?.find((position) => position.id === dancer.id)?.y;
+            const firstStoredY = firstFrame.positions?.find((position) => position.id === dancer.id)?.y;
+            const legacyBounce = Number(frame.poses[index]?.bounce ?? 0);
+            return {
+              ...base,
+              y: Number.isFinite(storedY)
+                ? (base.y ?? 0) + storedY - (Number.isFinite(firstStoredY) ? firstStoredY : storedY)
+                : (base.y ?? 0) + (Number.isFinite(legacyBounce) ? legacyBounce / 100 : 0),
+            };
+          }),
         })),
       },
     };
@@ -1394,6 +1446,7 @@ function App() {
     const newPosition = {
       id,
       x: Math.min(3.2, (dance.dancers.length - 3) * 0.42),
+      y: 0,
       z: 0,
       facing: 0,
     };
@@ -1810,7 +1863,7 @@ function App() {
               {selectedPlacement && (
                 <section className="joint-control-group placement-control-group">
                   <h3>Figure position</h3>
-                  <p className="movement-help">X and Z set the floor position; facing rotates around Y.</p>
+                  <p className="movement-help">X, Y, and Z set the dancer position; facing rotates around Y.</p>
                   {PLACEMENT_CONTROLS.map((control) => (
                     <label className="joint-control" key={control.key} htmlFor={`placement-${control.key}`}>
                       <span>{control.label} <small>{control.unit}</small></span>
@@ -1829,6 +1882,12 @@ function App() {
                         onBlur={() => commitPlacementInput(control)} />
                     </label>
                   ))}
+                  <p className="movement-help">Set Y so the selected model’s lowest point meets the floor.</p>
+                  <button className="keyframe-set-button" type="button"
+                    disabled={!selectedDancer || isPlaying}
+                    onClick={() => setGroundRequestId((current) => current + 1)}>
+                    Set Y position to floor
+                  </button>
                 </section>
               )}
               {["Arms", "Legs", "Body"].map((group) => (
@@ -1867,16 +1926,6 @@ function App() {
                         onBlur={() => commitMotionControlInput(control)} />
                     </label>
                   ))}
-                  {group === "Body" && (
-                    <>
-                      <p className="movement-help">Automatically set Y lift so the selected model’s lowest point meets the floor.</p>
-                      <button className="keyframe-set-button" type="button"
-                        disabled={!selectedDancer || isPlaying}
-                        onClick={() => setGroundRequestId((current) => current + 1)}>
-                        Set Y lift to floor
-                      </button>
-                    </>
-                  )}
                 </section>
               ))}
               <button className="keyframe-set-button" type="button"

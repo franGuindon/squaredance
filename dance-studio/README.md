@@ -28,13 +28,13 @@ backend is needed.
 - Set arm poses, join dancers hand-to-hand, and choose a walk, skip, or
   grapevine leg pattern for each figure.
 - In **Custom Motion**, select a keyframe by ID, adjust one dancer's arm,
-  elbow, hip swing, outward leg rotation, knee, torso, head, body-lift
-  controls, or floor position and facing, then save. Each save stores the
+  elbow, hip swing, outward leg rotation, knee, torso, head, or figure
+  position and facing, then save. Each save stores the
   dancers' poses and positions as a
   snapshot and opens a fresh keyframe with the next ID; use the selector or ID
   field to revisit saved snapshots. Playback blends the saved keyframes in ID
-  order. **Set Y lift to floor** measures the selected pose and automatically
-  adjusts its lowest point to the floor.
+  order. The position controls include Y; **Set Y position to floor** measures
+  the selected pose and places its lowest point on the floor.
 - Save custom moves in the browser's animation library and insert them as
   figures into any choreography.
 - Play or step through the sequence with tempo-based timing, continuous
