@@ -2,7 +2,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, OrbitControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "step-by-step.dances.v1";
 const MOVE_STORAGE_KEY = "step-by-step.moves.v1";
@@ -690,7 +690,6 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
   const bodyRig = useRef();
   const dragging = useRef(false);
   const initialized = useRef(false);
-  const motion = useRef(null);
   const activeAction = useRef(null);
   const pendingDispose = useRef(null);
   const handledGroundRequest = useRef(groundRequestId);
@@ -796,44 +795,6 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     resetToBasePose();
   }, [actions, resetToBasePose, useBasePose]);
 
-  useLayoutEffect(() => {
-    if (!initialized.current || dragging.current || !group.current) return;
-    const current = group.current;
-    const targetAngle = THREE.MathUtils.degToRad(place.facing);
-    const angleDelta = Math.atan2(
-      Math.sin(targetAngle - current.rotation.y),
-      Math.cos(targetAngle - current.rotation.y),
-    );
-    const targetY = place.y ?? 0;
-    const distance = Math.hypot(
-      place.x - current.position.x,
-      targetY - current.position.y,
-      place.z - current.position.z,
-    );
-    if (distance < 0.025 && Math.abs(angleDelta) < 0.025) {
-      motion.current = null;
-      return;
-    }
-    const speed = gait === "grapevine" ? 1.15 : gait === "skip" ? 1.65 : 1.4;
-    const duration = THREE.MathUtils.clamp(
-      Math.max(distance / speed, Math.abs(angleDelta) / 2.4),
-      0.9,
-      3.8,
-    );
-    motion.current = {
-      fromX: current.position.x,
-      fromY: current.position.y,
-      fromZ: current.position.z,
-      toX: place.x,
-      toY: targetY,
-      toZ: place.z,
-      fromAngle: current.rotation.y,
-      toAngle: current.rotation.y + angleDelta,
-      duration,
-      elapsed: 0,
-    };
-  }, [gait, place.facing, place.x, place.y, place.z]);
-
   useFrame((_, delta) => {
     if (!group.current) return;
     if (!initialized.current) {
@@ -846,43 +807,19 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     const progress = isPlaying
       ? THREE.MathUtils.clamp((performance.now() - clock.startedAt) / clock.duration, 0, 1)
       : editorProgress;
-    const movement = motion.current;
-    let walking = false;
     if (isPlaying && hasKeyframedPosition) {
       const position = motionPositionAt(customMotion, dancer.id, place, progress);
       current.position.set(position.x, position.y ?? 0, position.z);
       current.rotation.y = THREE.MathUtils.degToRad(position.facing);
-      motion.current = null;
     } else if (dragging.current) {
       current.position.set(place.x, place.y ?? 0, place.z);
       current.rotation.y = THREE.MathUtils.degToRad(place.facing);
-      motion.current = null;
-    } else if (movement) {
-      movement.elapsed = Math.min(movement.duration, movement.elapsed + delta);
-      const progress = movement.elapsed / movement.duration;
-      const eased = progress < 0.5
-        ? 4 * progress ** 3
-        : 1 - ((-2 * progress + 2) ** 3) / 2;
-      current.position.set(
-        THREE.MathUtils.lerp(movement.fromX, movement.toX, eased),
-        THREE.MathUtils.lerp(movement.fromY, movement.toY, eased),
-        THREE.MathUtils.lerp(movement.fromZ, movement.toZ, eased),
-      );
-      current.rotation.y = THREE.MathUtils.lerp(movement.fromAngle, movement.toAngle, eased);
-      if (progress === 1) {
-        motion.current = null;
-      } else if (
-        Math.hypot(movement.toX - movement.fromX, movement.toZ - movement.fromZ) >= 0.025 ||
-        Math.abs(movement.toAngle - movement.fromAngle) >= 0.025
-      ) {
-        walking = true;
-      }
     } else {
       current.position.set(place.x, place.y ?? 0, place.z);
       current.rotation.y = THREE.MathUtils.degToRad(place.facing);
     }
 
-    const moving = isPlaying || walking;
+    const moving = isPlaying;
     const scriptedPose = selected && !isPlaying
       ? editorPose
       : motionPoseAt(customMotion, dancerIndex, progress);
