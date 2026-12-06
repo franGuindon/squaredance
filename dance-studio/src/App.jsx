@@ -997,6 +997,7 @@ function App() {
   const [draftPose, setDraftPose] = useState({ ...MOTION_DEFAULTS });
   const [draftPositions, setDraftPositions] = useState([]);
   const [controlInputDrafts, setControlInputDrafts] = useState({});
+  const [previewControl, setPreviewControl] = useState({ type: "motion", key: "leftArmLift" });
   const [newMoveName, setNewMoveName] = useState("");
   const [selectedMoveId, setSelectedMoveId] = useState("");
   const [newTitle, setNewTitle] = useState("");
@@ -1023,6 +1024,28 @@ function App() {
     .sort((a, b) => a - b);
   const selectedKeyframeIndex = keyframeSelectorIds.indexOf(selectedKeyframeId);
   const editorProgress = keyframeProgress(activeFigure.motion, selectedKeyframeId);
+  const motionEditorKeyframes = keyframeSelectorIds.map((id) => {
+    const frame = activeFigure.motion?.keyframes?.find((item) => item.id === id);
+    const progress = keyframeProgress(activeFigure.motion, id);
+    const fallbackPositions = figurePositionsAt(activeFigure, dance.dancers, progress);
+    return {
+      id,
+      pose: {
+        ...MOTION_DEFAULTS,
+        ...(frame?.poses?.[selectedDancerIndex]
+          ?? motionPoseAt(activeFigure.motion, selectedDancerIndex, progress)),
+      },
+      position: frame?.positions?.find((item) => item.id === selectedDancerId)
+        ?? fallbackPositions.find((item) => item.id === selectedDancerId)
+        ?? { id: selectedDancerId, x: 0, y: 0, z: 0, facing: 0 },
+    };
+  });
+  const previewFrame = motionEditorKeyframes.find((frame) => frame.id === selectedKeyframeId);
+  const previewMotion = MOTION_CONTROLS.find((control) => control.key === previewControl.key);
+  const previewPlacement = PLACEMENT_CONTROLS.find((control) => control.key === previewControl.key);
+  const previewValue = previewControl.type === "motion"
+    ? previewFrame?.pose[previewControl.key] ?? 0
+    : previewFrame?.position?.[previewPlacement?.field] ?? 0;
   const otherDancers = dance.dancers.filter((item) => item.id !== selectedDancerId);
   const selectedPartner = otherDancers.find((item) => item.id === partnerId) ?? otherDancers[0];
   const activeHandholds = activeFigure.handholds ?? [];
@@ -1046,7 +1069,7 @@ function App() {
     toastTimer.current = window.setTimeout(() => setToast(""), 3200);
   }, []);
 
-  const persistCurrentKeyframe = useCallback((pose, positions) => {
+  const persistKeyframe = useCallback((keyframeId, pose, positions) => {
     if (selectedDancerIndex < 0) return;
     updateDance((current) => {
       const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
@@ -1055,13 +1078,13 @@ function App() {
       const keyframe = createMotionKeyframe(
         figure,
         current.dancers,
-        selectedKeyframeId,
+        keyframeId,
         selectedDancerIndex,
         pose,
         positions,
       );
       const keyframes = (figure.motion?.keyframes ?? [])
-        .filter((frame) => frame.id !== selectedKeyframeId)
+        .filter((frame) => frame.id !== keyframeId)
         .concat(keyframe)
         .sort((a, b) => a.id - b.id);
       return {
@@ -1071,7 +1094,11 @@ function App() {
           : item),
       };
     });
-  }, [activeFigure.id, selectedDancerIndex, selectedKeyframeId, updateDance]);
+  }, [activeFigure.id, selectedDancerIndex, updateDance]);
+
+  const persistCurrentKeyframe = useCallback((pose, positions) => {
+    persistKeyframe(selectedKeyframeId, pose, positions);
+  }, [persistKeyframe, selectedKeyframeId]);
 
   useEffect(() => {
     setSaveStatus("Saving…");
@@ -1100,7 +1127,7 @@ function App() {
     setDraftPose({ ...MOTION_DEFAULTS });
     setControlInputDrafts({});
   }, [activeFigure.id]);
-  useEffect(() => setControlInputDrafts({}), [selectedDancerId, selectedKeyframeId]);
+  useEffect(() => setControlInputDrafts({}), [selectedDancerId]);
   useEffect(() => {
     const keyframe = activeFigure.motion?.keyframes?.find((frame) => frame.id === selectedKeyframeId);
     const progress = keyframeProgress(activeFigure.motion, selectedKeyframeId);
@@ -1309,12 +1336,6 @@ function App() {
     }),
   }));
 
-  const updateMotionControl = (key, value) => {
-    const nextPose = { ...draftPose, [key]: Number(value) };
-    setDraftPose(nextPose);
-    persistCurrentKeyframe(nextPose, draftPositions);
-  };
-
   const groundSelectedModel = (dancerId, requestedY) => {
     if (dancerId !== selectedDancerId) return;
     if (!Number.isFinite(requestedY)) {
@@ -1340,22 +1361,114 @@ function App() {
     announce(`Y position set to ${y.toFixed(Y_POSITION_CONTROL.precision)} m so the model rests on the floor.`);
   };
 
-  const updateMotionControlFromSlider = (control, value) => {
-    setControlInputDrafts((current) => {
-      const next = { ...current };
-      delete next[control.key];
-      return next;
+  const updateMotionControlAtKeyframe = (control, keyframeId, value) => {
+    if (selectedDancerIndex < 0) return;
+    const numericValue = Number(value);
+    if (!Number.isFinite(numericValue)) return;
+    const nextValue = THREE.MathUtils.clamp(numericValue, control.min, control.max);
+    updateDance((current) => {
+      const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
+      if (figureIndex < 0) return current;
+      const figure = current.figures[figureIndex];
+      const existingFrame = figure.motion?.keyframes?.find((frame) => frame.id === keyframeId);
+      const progress = keyframeProgress(figure.motion, keyframeId);
+      const currentPose = {
+        ...MOTION_DEFAULTS,
+        ...(existingFrame?.poses?.[selectedDancerIndex]
+          ?? motionPoseAt(figure.motion, selectedDancerIndex, progress)),
+      };
+      const nextPose = { ...currentPose, [control.key]: nextValue };
+      const positions = existingFrame?.positions
+        ?? figurePositionsAt(figure, current.dancers, progress);
+      const keyframe = createMotionKeyframe(
+        figure,
+        current.dancers,
+        keyframeId,
+        selectedDancerIndex,
+        nextPose,
+        positions,
+      );
+      const keyframes = (figure.motion?.keyframes ?? [])
+        .filter((frame) => frame.id !== keyframeId)
+        .concat(keyframe)
+        .sort((a, b) => a.id - b.id);
+      return {
+        ...current,
+        figures: current.figures.map((item, index) => index === figureIndex
+          ? { ...item, motion: { keyframes } }
+          : item),
+      };
     });
-    updateMotionControl(control.key, value);
+    if (keyframeId === selectedKeyframeId) {
+      const nextPose = { ...draftPose, [control.key]: nextValue };
+      setDraftPose(nextPose);
+    }
   };
 
-  const commitMotionControlInput = (control) => {
-    const rawValue = controlInputDrafts[control.key];
+  const updatePlacementAtKeyframe = (control, keyframeId, value) => {
+    if (selectedDancerIndex < 0 || !selectedDancerId) return;
+    const numericValue = Number(value);
+    if (!Number.isFinite(numericValue)) return;
+    const nextValue = THREE.MathUtils.clamp(
+      Number(numericValue.toFixed(control.precision)),
+      control.min,
+      control.max,
+    );
+    updateDance((current) => {
+      const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
+      if (figureIndex < 0) return current;
+      const figure = current.figures[figureIndex];
+      const existingFrame = figure.motion?.keyframes?.find((frame) => frame.id === keyframeId);
+      const progress = keyframeProgress(figure.motion, keyframeId);
+      const currentPose = {
+        ...MOTION_DEFAULTS,
+        ...(existingFrame?.poses?.[selectedDancerIndex]
+          ?? motionPoseAt(figure.motion, selectedDancerIndex, progress)),
+      };
+      const positions = (existingFrame?.positions
+        ?? figurePositionsAt(figure, current.dancers, progress))
+        .map((position) => position.id === selectedDancerId
+          ? { ...position, [control.field]: nextValue }
+          : position);
+      const keyframe = createMotionKeyframe(
+        figure,
+        current.dancers,
+        keyframeId,
+        selectedDancerIndex,
+        currentPose,
+        positions,
+      );
+      const keyframes = (figure.motion?.keyframes ?? [])
+        .filter((frame) => frame.id !== keyframeId)
+        .concat(keyframe)
+        .sort((a, b) => a.id - b.id);
+      return {
+        ...current,
+        figures: current.figures.map((item, index) => index === figureIndex
+          ? { ...item, motion: { keyframes } }
+          : item),
+      };
+    });
+  };
+
+  const updatePreviewControl = (value) => {
+    const control = previewControl.type === "motion" ? previewMotion : previewPlacement;
+    if (!control) return;
+    if (previewControl.type === "motion") {
+      updateMotionControlAtKeyframe(control, selectedKeyframeId, value);
+    } else {
+      updatePlacementAtKeyframe(control, selectedKeyframeId, value);
+    }
+  };
+
+  const commitMotionControlInput = (control, keyframeId) => {
+    const inputKey = `${keyframeId}:${control.key}`;
+    const rawValue = controlInputDrafts[inputKey];
     if (rawValue === undefined) return;
     const parsedValue = Number(rawValue);
     if (rawValue.trim() !== "" && Number.isFinite(parsedValue)) {
       const precision = control.precision ?? 0;
-      updateMotionControl(control.key, THREE.MathUtils.clamp(
+      updateMotionControlAtKeyframe(control, keyframeId, THREE.MathUtils.clamp(
         Number(parsedValue.toFixed(precision)),
         control.min,
         control.max,
@@ -1363,44 +1476,22 @@ function App() {
     }
     setControlInputDrafts((current) => {
       const next = { ...current };
-      delete next[control.key];
+      delete next[inputKey];
       return next;
     });
   };
 
-  const updatePlacementFromSlider = (control, value) => {
-    setControlInputDrafts((current) => {
-      const next = { ...current };
-      delete next[control.key];
-      return next;
-    });
-    updateCurrentPlacement(selectedDancerId, { [control.field]: Number(value) });
-  };
-
-  const updatePlacementFromInput = (control, rawValue) => {
-    if (rawValue !== "" && !/^-?\d*\.?\d*$/.test(rawValue)) return;
-    setControlInputDrafts((current) => ({ ...current, [control.key]: rawValue }));
-    const parsedValue = Number(rawValue);
-    if (rawValue.trim() === "" || !Number.isFinite(parsedValue)) return;
-    const roundedValue = Number(parsedValue.toFixed(control.precision));
-    updateCurrentPlacement(selectedDancerId, {
-      [control.field]: THREE.MathUtils.clamp(roundedValue, control.min, control.max),
-    });
-  };
-
-  const commitPlacementInput = (control) => {
-    const rawValue = controlInputDrafts[control.key];
+  const commitPlacementInputAtKeyframe = (control, keyframeId) => {
+    const inputKey = `${keyframeId}:${control.key}`;
+    const rawValue = controlInputDrafts[inputKey];
     if (rawValue === undefined) return;
     const parsedValue = Number(rawValue);
     if (rawValue.trim() !== "" && Number.isFinite(parsedValue)) {
-      const roundedValue = Number(parsedValue.toFixed(control.precision));
-      updateCurrentPlacement(selectedDancerId, {
-        [control.field]: THREE.MathUtils.clamp(roundedValue, control.min, control.max),
-      });
+      updatePlacementAtKeyframe(control, keyframeId, parsedValue);
     }
     setControlInputDrafts((current) => {
       const next = { ...current };
-      delete next[control.key];
+      delete next[inputKey];
       return next;
     });
   };
@@ -1889,7 +1980,7 @@ function App() {
                   {activeFigure.motion?.keyframes?.length ?? 0} frame{activeFigure.motion?.keyframes?.length === 1 ? "" : "s"}
                 </span>
               </summary>
-              <p className="movement-help">Choose an ID with the selector or number field. Pose and position edits save to that keyframe automatically. Add keyframe starts the next ID with the current values. Playback blends saved poses and positions in ID order.</p>
+              <p className="movement-help">Edit a dancer’s pose and position in the grid. Changing a cell selects that keyframe for preview and saves it automatically; the dashed column adds the next keyframe after the selected one.</p>
               <div className="keyframe-selector">
                 <label htmlFor="keyframe-selector">Select keyframe <strong>ID {selectedKeyframeId}</strong></label>
                 <input id="keyframe-selector" className="range-input" type="range"
@@ -1923,26 +2014,7 @@ function App() {
               {selectedPlacement && (
                 <section className="joint-control-group placement-control-group">
                   <h3>Figure position</h3>
-                  <p className="movement-help">X, Y, and Z set the dancer position; facing rotates around Y.</p>
-                  {PLACEMENT_CONTROLS.map((control) => (
-                    <label className="joint-control" key={control.key} htmlFor={`placement-${control.key}`}>
-                      <span>{control.label} <small>{control.unit}</small></span>
-                      <input id={`placement-${control.key}`} className="range-input" type="range"
-                        min={control.min} max={control.max} step={control.step}
-                        value={selectedPlacement[control.field]}
-                        disabled={!selectedDancer || isPlaying}
-                        onChange={(event) => updatePlacementFromSlider(control, event.target.value)} />
-                      <input className="joint-number" type="text" inputMode="decimal"
-                        aria-label={`${control.label} (${control.unit})`}
-                        value={controlInputDrafts[control.key] ?? String(
-                          Number(selectedPlacement[control.field].toFixed(control.precision))
-                        )}
-                        disabled={!selectedDancer || isPlaying}
-                        onChange={(event) => updatePlacementFromInput(control, event.target.value)}
-                        onBlur={() => commitPlacementInput(control)} />
-                    </label>
-                  ))}
-                  <p className="movement-help">Set Y so the selected model’s lowest point meets the floor.</p>
+                  <p className="movement-help">Position values are editable in the keyframe grid below.</p>
                   <button className="keyframe-set-button" type="button"
                     disabled={!selectedDancer || isPlaying}
                     onClick={() => setGroundRequestId((current) => current + 1)}>
@@ -1950,44 +2022,138 @@ function App() {
                   </button>
                 </section>
               )}
-              {["Arms", "Hands", "Legs", "Feet", "Body"].map((group) => (
-                <section className="joint-control-group" key={group}>
-                  <h3>{group}</h3>
-                  {MOTION_CONTROLS.filter((control) => control.group === group).map((control) => (
-                    <label className="joint-control" key={control.key} htmlFor={`motion-${control.key}`}>
-                      <span>{control.label} <small>{control.unit}</small></span>
-                      <input id={`motion-${control.key}`} className="range-input" type="range"
-                        min={control.min} max={control.max} step={control.step ?? 1}
-                        value={draftPose[control.key] ?? 0}
-                        disabled={!selectedDancer || isPlaying}
-                        onChange={(event) => updateMotionControlFromSlider(control, event.target.value)} />
-                      <input className="joint-number" type="text" inputMode="decimal"
-                        aria-label={`${control.label} (${control.unit})`}
-                        value={controlInputDrafts[control.key] ?? String(
-                          control.precision === undefined
-                            ? Math.round(draftPose[control.key] ?? 0)
-                            : Number((draftPose[control.key] ?? 0).toFixed(control.precision))
-                        )}
-                        disabled={!selectedDancer || isPlaying}
-                        onChange={(event) => {
-                          const rawValue = event.target.value;
-                          if (rawValue !== "" && !/^-?\d*\.?\d*$/.test(rawValue)) return;
-                          setControlInputDrafts((current) => ({ ...current, [control.key]: rawValue }));
-                          const parsedValue = Number(rawValue);
-                          if (rawValue.trim() !== "" && Number.isFinite(parsedValue)) {
-                            const precision = control.precision ?? 0;
-                            updateMotionControl(control.key, THREE.MathUtils.clamp(
-                              Number(parsedValue.toFixed(precision)),
-                              control.min,
-                              control.max,
-                            ));
-                          }
-                        }}
-                        onBlur={() => commitMotionControlInput(control)} />
-                    </label>
+              <label className="motion-dancer-selector" htmlFor="motion-dancer-selector">
+                Editing dancer
+                <select id="motion-dancer-selector" value={selectedDancerId ?? ""}
+                  onChange={(event) => setSelectedDancerId(event.target.value || null)}>
+                  <option value="">Choose a dancer…</option>
+                  {dance.dancers.map((dancer) => (
+                    <option key={dancer.id} value={dancer.id}>{dancer.name}</option>
                   ))}
-                </section>
-              ))}
+                </select>
+              </label>
+              <div className="motion-preview-control">
+                <label htmlFor="motion-preview-slider">
+                  Quick preview: {previewMotion?.label ?? previewPlacement?.label ?? "Control"}
+                  <span>{previewValue}{previewMotion?.unit ?? previewPlacement?.unit ?? ""}</span>
+                </label>
+                <input id="motion-preview-slider" className="range-input" type="range"
+                  min={previewMotion?.min ?? previewPlacement?.min}
+                  max={previewMotion?.max ?? previewPlacement?.max}
+                  step={previewMotion?.step ?? previewPlacement?.step ?? 1}
+                  value={previewValue}
+                  disabled={!selectedDancer || isPlaying}
+                  onChange={(event) => updatePreviewControl(event.target.value)} />
+              </div>
+              <div className="motion-spreadsheet-wrap">
+                <table className="motion-spreadsheet">
+                  <thead>
+                    <tr>
+                      <th className="motion-label-cell" scope="col">Control</th>
+                      {motionEditorKeyframes.map((frame) => (
+                        <th key={frame.id} scope="col">
+                          <div className="motion-keyframe-header-wrap">
+                            <button
+                              className={selectedKeyframeId === frame.id ? "motion-keyframe-header current" : "motion-keyframe-header"}
+                              type="button"
+                              disabled={isPlaying}
+                              onClick={() => selectKeyframe(frame.id)}
+                            >
+                              #{frame.id}
+                            </button>
+                            {activeFigure.motion?.keyframes?.some((item) => item.id === frame.id) && (
+                              <button className="motion-keyframe-remove" type="button"
+                                aria-label={`Remove keyframe ${frame.id}`} disabled={isPlaying}
+                                onClick={() => removeMotionKeyframe(frame.id)}>
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </th>
+                      ))}
+                      <th scope="col">
+                        <button className="motion-keyframe-header add" type="button"
+                          disabled={isPlaying || !canInsertKeyframe}
+                          onClick={addMotionKeyframe}>
+                          ＋ #{insertedKeyframeId}
+                        </button>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      { heading: "Figure position", controls: PLACEMENT_CONTROLS, type: "position" },
+                      ...["Arms", "Hands", "Legs", "Feet", "Body"].map((group) => ({
+                        heading: group,
+                        controls: MOTION_CONTROLS.filter((control) => control.group === group),
+                        type: "motion",
+                      })),
+                    ].flatMap((section) => [
+                      <tr className="motion-group-row" key={`${section.heading}-heading`}>
+                        <th colSpan={motionEditorKeyframes.length + 2} scope="colgroup">{section.heading}</th>
+                      </tr>,
+                      ...section.controls.map((control) => (
+                        <tr key={control.key}>
+                          <th className="motion-label-cell" scope="row">
+                            {control.label} <small>{control.unit}</small>
+                          </th>
+                          {motionEditorKeyframes.map((frame) => {
+                            const inputKey = `${frame.id}:${control.key}`;
+                            const value = section.type === "motion"
+                              ? frame.pose[control.key] ?? 0
+                              : frame.position?.[control.field] ?? 0;
+                            const displayedValue = controlInputDrafts[inputKey] ?? String(
+                              control.precision === undefined
+                                ? Math.round(value)
+                                : Number(value.toFixed(control.precision))
+                            );
+                            return (
+                              <td key={frame.id}>
+                                <div className="motion-cell">
+                                  <input className="joint-number" type="text" inputMode="decimal"
+                                    aria-label={`${control.label}, keyframe ${frame.id} (${control.unit})`}
+                                    value={displayedValue}
+                                    disabled={!selectedDancer || isPlaying}
+                                    onFocus={() => {
+                                      setPreviewControl({ type: section.type, key: control.key });
+                                      selectKeyframe(frame.id);
+                                    }}
+                                    onChange={(event) => {
+                                      const rawValue = event.target.value;
+                                      if (rawValue !== "" && !/^-?\d*\.?\d*$/.test(rawValue)) return;
+                                      setControlInputDrafts((current) => ({ ...current, [inputKey]: rawValue }));
+                                      selectKeyframe(frame.id);
+                                      const parsedValue = Number(rawValue);
+                                      if (rawValue.trim() !== "" && Number.isFinite(parsedValue)) {
+                                        const precision = control.precision ?? 0;
+                                        const nextValue = Number(THREE.MathUtils.clamp(
+                                          Number(parsedValue.toFixed(precision)),
+                                          control.min,
+                                          control.max,
+                                        ).toFixed(precision));
+                                        if (section.type === "motion") {
+                                          updateMotionControlAtKeyframe(control, frame.id, nextValue);
+                                        } else {
+                                          updatePlacementAtKeyframe(control, frame.id, nextValue);
+                                        }
+                                      }
+                                    }}
+                                    onBlur={() => section.type === "motion"
+                                      ? commitMotionControlInput(control, frame.id)
+                                      : commitPlacementInputAtKeyframe(control, frame.id)} />
+                                </div>
+                              </td>
+                            );
+                          })}
+                          <td className="motion-new-cell" aria-label={`Add ${control.label} to the next keyframe`}>
+                            —
+                          </td>
+                        </tr>
+                      )),
+                    ])}
+                  </tbody>
+                </table>
+              </div>
               <button className="keyframe-set-button" type="button"
                 disabled={isPlaying || !canInsertKeyframe}
                 onClick={addMotionKeyframe}>
