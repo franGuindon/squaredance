@@ -16,12 +16,16 @@ const MOTION_DEFAULTS = {
   rightArmLift: 0,
   rightArmSwing: 0,
   rightElbowBend: 0,
+  leftHandBend: 0,
+  rightHandBend: 0,
   leftHipSwing: 0,
   leftKneeBend: 0,
   leftLegOutward: 0,
   rightHipSwing: 0,
   rightKneeBend: 0,
   rightLegOutward: 0,
+  leftFootBend: 0,
+  rightFootBend: 0,
   torsoLean: 0,
   torsoTwist: 0,
   headTilt: 0,
@@ -33,16 +37,34 @@ const MOTION_CONTROLS = [
   { group: "Arms", key: "rightArmLift", label: "Right arm lift", min: -120, max: 130, unit: "°" },
   { group: "Arms", key: "rightArmSwing", label: "Right arm reach", min: -90, max: 90, unit: "°" },
   { group: "Arms", key: "rightElbowBend", label: "Right elbow bend", min: -145, max: 145, unit: "°" },
+  { group: "Hands", key: "leftHandBend", label: "Left hand bend", min: -90, max: 90, unit: "°" },
+  { group: "Hands", key: "rightHandBend", label: "Right hand bend", min: -90, max: 90, unit: "°" },
   { group: "Legs", key: "leftHipSwing", label: "Left hip swing", min: -75, max: 75, unit: "°" },
   { group: "Legs", key: "leftKneeBend", label: "Left knee bend", min: 0, max: 145, unit: "°" },
-  { group: "Legs", key: "leftLegOutward", label: "Left leg outward", min: 0, max: 90, unit: "°" },
+  { group: "Legs", key: "leftLegOutward", label: "Left leg outward", min: -45, max: 90, unit: "°" },
   { group: "Legs", key: "rightHipSwing", label: "Right hip swing", min: -75, max: 75, unit: "°" },
   { group: "Legs", key: "rightKneeBend", label: "Right knee bend", min: 0, max: 145, unit: "°" },
-  { group: "Legs", key: "rightLegOutward", label: "Right leg outward", min: 0, max: 90, unit: "°" },
+  { group: "Legs", key: "rightLegOutward", label: "Right leg outward", min: -45, max: 90, unit: "°" },
+  { group: "Feet", key: "leftFootBend", label: "Left foot bend", min: -90, max: 90, unit: "°" },
+  { group: "Feet", key: "rightFootBend", label: "Right foot bend", min: -90, max: 90, unit: "°" },
   { group: "Body", key: "torsoLean", label: "Torso lean", min: -45, max: 45, unit: "°" },
   { group: "Body", key: "torsoTwist", label: "Torso twist", min: -90, max: 90, unit: "°" },
   { group: "Body", key: "headTilt", label: "Head tilt", min: -35, max: 35, unit: "°" },
 ];
+
+function clampMotionPose(pose) {
+  const clamped = { ...MOTION_DEFAULTS, ...pose };
+  for (const control of MOTION_CONTROLS) {
+    const value = Number(clamped[control.key]);
+    clamped[control.key] = THREE.MathUtils.clamp(
+      Number.isFinite(value) ? value : 0,
+      control.min,
+      control.max,
+    );
+  }
+  return clamped;
+}
+
 const Y_POSITION_CONTROL = {
   key: "positionY",
   field: "y",
@@ -237,19 +259,6 @@ function keyframeProgress(motion, keyframeId) {
   const index = insertionIndex < 0 ? frames.length : insertionIndex;
   const frameCount = frames.length + 1;
   return frameCount > 1 ? index / (frameCount - 1) : 0;
-}
-
-function nextAvailableKeyframeId(keyframes, currentId) {
-  const usedIds = new Set((keyframes ?? []).map((frame) => frame.id));
-  usedIds.add(currentId);
-  const largestId = Math.max(0, ...usedIds);
-  for (let id = largestId + 1; id <= MAX_KEYFRAME_ID; id += 1) {
-    if (!usedIds.has(id)) return id;
-  }
-  for (let id = 1; id <= MAX_KEYFRAME_ID; id += 1) {
-    if (!usedIds.has(id)) return id;
-  }
-  return currentId;
 }
 
 function createMotionKeyframe(figure, dancers, keyframeId, selectedDancerIndex, pose, positions) {
@@ -820,9 +829,11 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     }
 
     const moving = isPlaying;
-    const scriptedPose = selected && !isPlaying
-      ? editorPose
-      : motionPoseAt(customMotion, dancerIndex, progress);
+    const scriptedPose = clampMotionPose(
+      selected && !isPlaying
+        ? editorPose
+        : motionPoseAt(customMotion, dancerIndex, progress),
+    );
     if (useBasePose) {
       if (activeAction.current) {
         activeAction.current.stop();
@@ -875,6 +886,8 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       if (forearm) {
         forearm.rotation.z += offset.elbow - direction * THREE.MathUtils.degToRad(scriptedPose[`${hand}ElbowBend`]);
       }
+      const handBone = bodyRig.current?.getObjectByName(`hand_${hand === "left" ? "l" : "r"}`);
+      if (handBone) handBone.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${hand}HandBend`]);
     }
     for (const [side, direction, hipName, kneeName] of [
       ["left", -1, "thigh_l", "calf_l"],
@@ -885,6 +898,8 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       if (hip) hip.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${side}HipSwing`]);
       if (hip) hip.rotation.z += direction * THREE.MathUtils.degToRad(scriptedPose[`${side}LegOutward`]);
       if (knee) knee.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${side}KneeBend`]);
+      const foot = bodyRig.current?.getObjectByName(`foot_${side === "left" ? "l" : "r"}`);
+      if (foot) foot.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${side}FootBend`]);
     }
     const spine = bodyRig.current?.getObjectByName("spine_01");
     const head = bodyRig.current?.getObjectByName("Head");
@@ -1001,7 +1016,9 @@ function App() {
   const keyframeIds = (activeFigure.motion?.keyframes ?? [])
     .map((frame) => frame.id)
     .sort((a, b) => a - b);
-  const nextKeyframeId = nextAvailableKeyframeId(activeFigure.motion?.keyframes, selectedKeyframeId);
+  const insertedKeyframeId = selectedKeyframeId + 1;
+  const canInsertKeyframe = insertedKeyframeId <= MAX_KEYFRAME_ID &&
+    !keyframeIds.some((id) => id >= MAX_KEYFRAME_ID);
   const keyframeSelectorIds = [...new Set([...keyframeIds, selectedKeyframeId])]
     .sort((a, b) => a - b);
   const selectedKeyframeIndex = keyframeSelectorIds.indexOf(selectedKeyframeId);
@@ -1232,7 +1249,7 @@ function App() {
   };
 
   const addMotionKeyframe = () => {
-    if (nextKeyframeId === selectedKeyframeId) return;
+    if (!canInsertKeyframe) return;
     const currentFrame = createMotionKeyframe(
       activeFigure,
       dance.dancers,
@@ -1241,13 +1258,16 @@ function App() {
       draftPose,
       draftPositions,
     );
-    const nextFrame = { ...currentFrame, id: nextKeyframeId };
+    const nextFrame = { ...currentFrame, id: insertedKeyframeId };
     updateDance((current) => {
       const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
       if (figureIndex < 0) return current;
       const figure = current.figures[figureIndex];
       const keyframes = (figure.motion?.keyframes ?? [])
-        .filter((frame) => frame.id !== selectedKeyframeId && frame.id !== nextKeyframeId)
+        .filter((frame) => frame.id !== selectedKeyframeId)
+        .map((frame) => frame.id >= insertedKeyframeId
+          ? { ...frame, id: frame.id + 1 }
+          : frame)
         .concat(currentFrame, nextFrame)
         .sort((a, b) => a.id - b.id);
       return {
@@ -1257,7 +1277,7 @@ function App() {
           : item),
       };
     });
-    setSelectedKeyframeId(nextKeyframeId);
+    setSelectedKeyframeId(insertedKeyframeId);
     if (selectedDancerIndex >= 0) {
       setDraftPose({ ...currentFrame.poses[selectedDancerIndex] });
     }
@@ -1930,7 +1950,7 @@ function App() {
                   </button>
                 </section>
               )}
-              {["Arms", "Legs", "Body"].map((group) => (
+              {["Arms", "Hands", "Legs", "Feet", "Body"].map((group) => (
                 <section className="joint-control-group" key={group}>
                   <h3>{group}</h3>
                   {MOTION_CONTROLS.filter((control) => control.group === group).map((control) => (
@@ -1969,9 +1989,9 @@ function App() {
                 </section>
               ))}
               <button className="keyframe-set-button" type="button"
-                disabled={isPlaying || nextKeyframeId === selectedKeyframeId}
+                disabled={isPlaying || !canInsertKeyframe}
                 onClick={addMotionKeyframe}>
-                ＋ Add keyframe #{nextKeyframeId}
+                ＋ Add keyframe #{insertedKeyframeId}
               </button>
               <div className="animation-library">
                 <p className="eyebrow">SAVED ANIMATION LIBRARY</p>
