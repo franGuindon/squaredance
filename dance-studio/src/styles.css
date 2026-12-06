@@ -165,6 +165,8 @@ h1, h2, p { margin-top: 0; }
 .movement-section { display: grid; gap: 7px; padding: 3px 0; }
 .movement-section .eyebrow { margin: 0 0 1px; }
 .movement-section label { color: #7b8378; font-size: 9px; font-weight: 600; }
+.animation-mode-toggle { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; line-height: 1.4; }
+.animation-mode-toggle input { margin: 1px 0 0; accent-color: #62846f; }
 .hand-side-grid { display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; gap: 6px 8px; }
 .link-hands-button { min-height: 30px; border: 1px solid #dfe7dd; border-radius: 6px; background: #f3f6f1; color: #4a6855; cursor: pointer; font-size: 9px; font-weight: 600; }
 .link-hands-button:hover:not(:disabled) { background: #e7efe6; }

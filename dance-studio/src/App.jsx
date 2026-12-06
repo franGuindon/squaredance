@@ -532,7 +532,7 @@ function cloneDance(source, title) {
   };
 }
 
-function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorProgress, groundRequestId, onGround, onSelect, onMove, isPlaying, animationClock }) {
+function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorProgress, groundRequestId, onGround, onSelect, onMove, isPlaying, animationClock, useBasePose }) {
   const groupRegistry = useRef(new Map());
   const dancerById = useMemo(
     () => new Map(dance.dancers.map((dancer) => [dancer.id, dancer])),
@@ -611,6 +611,7 @@ function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorP
             groupRegistry={groupRegistry}
             gait={figure.gait ?? "walk"}
             isPlaying={isPlaying}
+            useBasePose={useBasePose}
             onSelect={onSelect}
             onMove={onMove}
           />
@@ -684,7 +685,7 @@ function HandholdLink({ hold, groupRegistry }) {
   );
 }
 
-function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgress, groundRequestId, onGround, pose, motion: customMotion, animationClock, handTargets, groupRegistry, gait, isPlaying, onSelect, onMove }) {
+function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgress, groundRequestId, onGround, pose, motion: customMotion, animationClock, handTargets, groupRegistry, gait, isPlaying, useBasePose, onSelect, onMove }) {
   const group = useRef();
   const bodyRig = useRef();
   const dragging = useRef(false);
@@ -732,6 +733,26 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       mixer.clipAction(clip),
     ]));
   }, [animations, mixer]);
+  const basePose = useMemo(() => {
+    const snapshot = [];
+    model.traverse((node) => {
+      if (!node.isBone) return;
+      snapshot.push({
+        node,
+        position: node.position.clone(),
+        quaternion: node.quaternion.clone(),
+        scale: node.scale.clone(),
+      });
+    });
+    return snapshot;
+  }, [model]);
+  const resetToBasePose = useCallback(() => {
+    for (const entry of basePose) {
+      entry.node.position.copy(entry.position);
+      entry.node.quaternion.copy(entry.quaternion);
+      entry.node.scale.copy(entry.scale);
+    }
+  }, [basePose]);
   const hasKeyframedPosition = customMotion?.keyframes?.some((frame) =>
     frame.positions?.some((position) => position.id === dancer.id)
   ) ?? false;
@@ -767,6 +788,13 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       pendingDispose.current = { disposeModel, timer };
     };
   }, [actions, disposeModel]);
+
+  useEffect(() => {
+    if (!useBasePose) return;
+    for (const action of Object.values(actions)) action.stop();
+    activeAction.current = null;
+    resetToBasePose();
+  }, [actions, resetToBasePose, useBasePose]);
 
   useLayoutEffect(() => {
     if (!initialized.current || dragging.current || !group.current) return;
@@ -858,20 +886,28 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     const scriptedPose = selected && !isPlaying
       ? editorPose
       : motionPoseAt(customMotion, dancerIndex, progress);
-    const clipName = !moving
-      ? "Idle_Loop"
-      : gait === "skip"
-        ? "Jog_Fwd_Loop"
-        : gait === "grapevine"
-          ? "Dance_Loop"
-          : "Walk_Loop";
-    const nextAction = actions[clipName] ?? actions.Idle_Loop;
-    if (nextAction && activeAction.current !== nextAction) {
-      if (activeAction.current) activeAction.current.crossFadeTo(nextAction, 0.25, false);
-      nextAction.reset().setEffectiveWeight(1).fadeIn(0.25).play();
-      activeAction.current = nextAction;
+    if (useBasePose) {
+      if (activeAction.current) {
+        activeAction.current.stop();
+        activeAction.current = null;
+      }
+      resetToBasePose();
+    } else {
+      const clipName = !moving
+        ? "Idle_Loop"
+        : gait === "skip"
+          ? "Jog_Fwd_Loop"
+          : gait === "grapevine"
+            ? "Dance_Loop"
+            : "Walk_Loop";
+      const nextAction = actions[clipName] ?? actions.Idle_Loop;
+      if (nextAction && activeAction.current !== nextAction) {
+        if (activeAction.current) activeAction.current.crossFadeTo(nextAction, 0.25, false);
+        nextAction.reset().setEffectiveWeight(1).fadeIn(0.25).play();
+        activeAction.current = nextAction;
+      }
+      mixer.update(delta);
     }
-    mixer.update(delta);
     for (const [hand, side, armRef, forearmRef] of [
       ["left", -1, "upperarm_l", "lowerarm_l"],
       ["right", 1, "upperarm_r", "lowerarm_r"],
@@ -993,6 +1029,7 @@ function App() {
   const [selectedDancerId, setSelectedDancerId] = useState(null);
   const [filter, setFilter] = useState("all");
   const [isPlaying, setIsPlaying] = useState(false);
+  const [useBasePose, setUseBasePose] = useState(true);
   const [groundRequestId, setGroundRequestId] = useState(0);
   const [tempo, setTempo] = useState(120);
   const [partnerId, setPartnerId] = useState("");
@@ -1785,7 +1822,7 @@ function App() {
                 onSelect={setSelectedDancerId} onMove={updateCurrentPlacement} isPlaying={isPlaying}
                 animationClock={animationClock} editorPose={draftPose} editorPositions={draftPositions}
                 editorProgress={editorProgress} groundRequestId={groundRequestId}
-                onGround={groundSelectedModel} />
+                onGround={groundSelectedModel} useBasePose={useBasePose} />
               <div className="floor-compass" aria-hidden="true"><span>↑</span><small>N</small></div>
               <div className="floor-caption"><span>3D DANCE FLOOR</span><span>SCROLL TO ZOOM</span></div>
             </div>
@@ -2027,6 +2064,12 @@ function App() {
             <div className="inspector-divider"></div>
             <div className="movement-section footwork-section">
               <p className="eyebrow">FOOTWORK</p>
+              <label className="animation-mode-toggle">
+                <input type="checkbox" checked={useBasePose}
+                  onChange={(event) => setUseBasePose(event.target.checked)} />
+                Use base pose instead of animation loops
+              </label>
+              <p className="movement-help">Base pose resets the bones each frame before fine-tune offsets are applied.</p>
               <label htmlFor="figure-gait">Leg pattern for this figure</label>
               <select id="figure-gait" value={activeFigure.gait ?? "walk"} onChange={(event) => setGait(event.target.value)}>
                 <option value="walk">Walk</option>
