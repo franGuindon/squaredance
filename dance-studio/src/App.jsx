@@ -319,6 +319,38 @@ function dampAngle(current, target, lambda, delta) {
   return THREE.MathUtils.damp(current, nearest, lambda, delta);
 }
 
+function moveMotionCell(event) {
+  const directions = {
+    ArrowLeft: [0, -1],
+    ArrowRight: [0, 1],
+    ArrowUp: [-1, 0],
+    ArrowDown: [1, 0],
+  };
+  const direction = directions[event.key];
+  if (!direction) return;
+  const currentInput = event.currentTarget;
+  const table = currentInput.closest("table");
+  if (!table) return;
+  const rows = [...table.querySelectorAll("tbody tr")]
+    .filter((row) => row.querySelector("input.joint-number:not(:disabled)"));
+  const currentRow = currentInput.closest("tr");
+  const rowIndex = rows.indexOf(currentRow);
+  if (rowIndex < 0) return;
+  let nextInput;
+  if (direction[0] === 0) {
+    const rowInputs = [...currentRow.querySelectorAll("input.joint-number:not(:disabled)")];
+    nextInput = rowInputs[rowInputs.indexOf(currentInput) + direction[1]];
+  } else {
+    const nextRow = rows[rowIndex + direction[0]];
+    nextInput = [...(nextRow?.querySelectorAll("input.joint-number:not(:disabled)") ?? [])]
+      .find((input) => input.dataset.frameId === currentInput.dataset.frameId);
+  }
+  if (!nextInput) return;
+  event.preventDefault();
+  nextInput.focus();
+  nextInput.select();
+}
+
 function rotatePlaces(places, angle, faceOffset = 0) {
   const radians = (angle * Math.PI) / 180;
   const cos = Math.cos(radians);
@@ -2395,6 +2427,8 @@ function App() {
                                 <div className="motion-cell">
                                   <input className="joint-number" type="text" inputMode="decimal"
                                     aria-label={`${control.label}, keyframe ${frame.id} (${control.unit})`}
+                                    data-frame-id={frame.id}
+                                    onKeyDown={moveMotionCell}
                                     value={displayedValue}
                                     disabled={!selectedDancer || isPlaying}
                                     onFocus={() => {
