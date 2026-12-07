@@ -1310,6 +1310,25 @@ function App() {
     setSelectedDancerId(null);
   };
 
+  const deleteChoreography = (id) => {
+    if (dances.length <= 1) {
+      announce("Keep at least one choreography in the library.");
+      return;
+    }
+    const target = dances.find((item) => item.id === id);
+    if (!target || !window.confirm(`Delete “${target.title}”? This cannot be undone.`)) return;
+    const deletedIndex = dances.findIndex((item) => item.id === id);
+    const remaining = dances.filter((item) => item.id !== id);
+    setDances(remaining);
+    if (id === danceId) {
+      const replacement = remaining[Math.min(deletedIndex, remaining.length - 1)];
+      setDanceId(replacement.id);
+      setStepIndex(0);
+      setSelectedDancerId(null);
+    }
+    announce(`Deleted “${target.title}”.`);
+  };
+
   const openNewDance = () => {
     setNewTitle("");
     setNewStyle(STYLES[0]);
@@ -2040,22 +2059,26 @@ function App() {
             </select>
             <div className="dance-list" aria-label="Saved choreographies">
               {filteredDances.map((item) => (
-                <button
-                  type="button"
+                <div
                   key={item.id}
                   className={`dance-card ${item.id === dance.id ? "selected" : ""}`}
-                  onClick={() => changeDance(item.id)}
-                  aria-current={item.id === dance.id ? "true" : undefined}
                 >
-                  <span className={`dance-mark mark-${STYLES.indexOf(item.style)}`} aria-hidden="true">
-                    {["✳", "❋", "✦", "❈"][STYLES.indexOf(item.style)]}
-                  </span>
-                  <span className="dance-card-copy">
-                    <span className="dance-card-title">{item.title}</span>
-                    <span className="dance-card-subtitle">{item.style} <span>·</span> {item.figures.length} figures</span>
-                  </span>
-                  <span className="dance-card-arrow" aria-hidden="true">↗</span>
-                </button>
+                  <button className="dance-card-select" type="button"
+                    onClick={() => changeDance(item.id)}
+                    aria-current={item.id === dance.id ? "true" : undefined}>
+                    <span className={`dance-mark mark-${STYLES.indexOf(item.style)}`} aria-hidden="true">
+                      {["✳", "❋", "✦", "❈"][STYLES.indexOf(item.style)]}
+                    </span>
+                    <span className="dance-card-copy">
+                      <span className="dance-card-title">{item.title}</span>
+                      <span className="dance-card-subtitle">{item.style} <span>·</span> {item.figures.length} figures</span>
+                    </span>
+                    <span className="dance-card-arrow" aria-hidden="true">↗</span>
+                  </button>
+                  <button className="dance-card-delete" type="button"
+                    aria-label={`Delete ${item.title}`} title="Delete choreography"
+                    onClick={() => deleteChoreography(item.id)}>×</button>
+                </div>
               ))}
               {filteredDances.length === 0 && <p className="empty-library">No dances in this style yet.</p>}
             </div>
