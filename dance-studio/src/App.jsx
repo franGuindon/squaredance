@@ -51,6 +51,10 @@ const MOTION_CONTROLS = [
   { group: "Body", key: "torsoTwist", label: "Torso twist", min: -90, max: 90, unit: "°" },
   { group: "Body", key: "headTilt", label: "Head tilt", min: -35, max: 35, unit: "°" },
 ];
+const FOOT_POINT_OFFSETS = {
+  heel: [0, 0.02, 0.09],
+  tip: [0, 0.25, -0.03],
+};
 
 function clampMotionPose(pose) {
   const clamped = { ...MOTION_DEFAULTS, ...pose };
@@ -541,7 +545,7 @@ function cloneDance(source, title) {
   };
 }
 
-function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorProgress, groundRequestId, onGround, onSelect, onMove, isPlaying, animationClock, useBasePose }) {
+function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorProgress, groundRequestId, onGround, onSelect, onMove, isPlaying, animationClock, useBasePose, onFootPointUpdate, footAnchorRegistry }) {
   const groupRegistry = useRef(new Map());
   const dancerById = useMemo(
     () => new Map(dance.dancers.map((dancer) => [dancer.id, dancer])),
@@ -623,6 +627,8 @@ function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorP
             useBasePose={useBasePose}
             onSelect={onSelect}
             onMove={onMove}
+            onFootPointUpdate={onFootPointUpdate}
+            footAnchorRegistry={footAnchorRegistry}
           />
         );
       })}
@@ -694,7 +700,40 @@ function HandholdLink({ hold, groupRegistry }) {
   );
 }
 
-function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgress, groundRequestId, onGround, pose, motion: customMotion, animationClock, handTargets, groupRegistry, gait, isPlaying, useBasePose, onSelect, onMove }) {
+function FootPointIndicator({ bodyRig, footName, point, color, onUpdate }) {
+  const marker = useRef();
+  const lastCoordinateText = useRef("");
+  const worldPoint = useMemo(() => new THREE.Vector3(), []);
+  const localPoint = useMemo(() => new THREE.Vector3(), []);
+  const offset = FOOT_POINT_OFFSETS[point];
+
+  useFrame(() => {
+    const parent = marker.current?.parent;
+    const foot = bodyRig.current?.getObjectByName(footName);
+    if (!parent || !foot) return;
+    foot.updateWorldMatrix(true, true);
+    foot.localToWorld(worldPoint.set(...offset));
+    localPoint.copy(worldPoint);
+    parent.worldToLocal(localPoint);
+    marker.current.position.copy(localPoint);
+    const coordinateText = `${worldPoint.x.toFixed(2)},${worldPoint.y.toFixed(2)},${worldPoint.z.toFixed(2)}`;
+    if (coordinateText !== lastCoordinateText.current) {
+      lastCoordinateText.current = coordinateText;
+      onUpdate({ x: worldPoint.x, y: worldPoint.y, z: worldPoint.z });
+    }
+  });
+
+  return (
+    <group ref={marker} renderOrder={20}>
+      <mesh renderOrder={20}>
+        <sphereGeometry args={[0.035, 12, 8]} />
+        <meshBasicMaterial color={color} depthTest={false} depthWrite={false} />
+      </mesh>
+    </group>
+  );
+}
+
+function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgress, groundRequestId, onGround, pose, motion: customMotion, animationClock, handTargets, groupRegistry, gait, isPlaying, useBasePose, onSelect, onMove, onFootPointUpdate, footAnchorRegistry }) {
   const group = useRef();
   const bodyRig = useRef();
   const dragging = useRef(false);
@@ -761,6 +800,60 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       entry.node.scale.copy(entry.scale);
     }
   }, [basePose]);
+  const measureFootPoint = useCallback((point, requestedPose, requestedPosition) => {
+    const root = group.current;
+    const rig = bodyRig.current;
+    const foot = rig?.getObjectByName(point === "leftHeel" || point === "leftTip" ? "foot_l" : "foot_r");
+    if (!root || !rig || !foot) return null;
+    const savedBones = basePose.map((entry) => ({
+      node: entry.node,
+      position: entry.node.position.clone(),
+      quaternion: entry.node.quaternion.clone(),
+      scale: entry.node.scale.clone(),
+    }));
+    const savedPosition = root.position.clone();
+    const savedRotation = root.rotation.clone();
+    const worldPoint = new THREE.Vector3();
+    const localOffset = FOOT_POINT_OFFSETS[point.endsWith("Heel") ? "heel" : "tip"];
+    const side = point.startsWith("left") ? "left" : "right";
+    try {
+      root.position.set(requestedPosition.x, requestedPosition.y ?? 0, requestedPosition.z);
+      root.rotation.y = THREE.MathUtils.degToRad(requestedPosition.facing ?? 0);
+      resetToBasePose();
+      const scriptedPose = clampMotionPose(requestedPose);
+      const hip = rig.getObjectByName(`thigh_${side[0]}`);
+      const knee = rig.getObjectByName(`calf_${side[0]}`);
+      const footBone = rig.getObjectByName(`foot_${side[0]}`);
+      const direction = side === "left" ? -1 : 1;
+      if (hip) {
+        hip.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${side}HipSwing`]);
+        hip.rotation.z += direction * THREE.MathUtils.degToRad(scriptedPose[`${side}LegOutward`]);
+      }
+      if (knee) knee.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${side}KneeBend`]);
+      if (footBone) footBone.rotation.x += THREE.MathUtils.degToRad(scriptedPose[`${side}FootBend`]);
+      root.updateWorldMatrix(true, true);
+      foot.localToWorld(worldPoint.set(...localOffset));
+      return worldPoint.clone();
+    } finally {
+      for (const entry of savedBones) {
+        entry.node.position.copy(entry.position);
+        entry.node.quaternion.copy(entry.quaternion);
+        entry.node.scale.copy(entry.scale);
+      }
+      root.position.copy(savedPosition);
+      root.rotation.copy(savedRotation);
+      root.updateWorldMatrix(true, true);
+    }
+  }, [basePose, resetToBasePose]);
+  useEffect(() => {
+    if (!footAnchorRegistry) return undefined;
+    footAnchorRegistry.current.set(dancer.id, measureFootPoint);
+    return () => {
+      if (footAnchorRegistry.current.get(dancer.id) === measureFootPoint) {
+        footAnchorRegistry.current.delete(dancer.id);
+      }
+    };
+  }, [dancer.id, footAnchorRegistry, measureFootPoint]);
   const hasKeyframedPosition = customMotion?.keyframes?.some((frame) =>
     frame.positions?.some((position) => position.id === dancer.id)
   ) ?? false;
@@ -965,6 +1058,18 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
           }}
         >
           <primitive object={model} />
+          {selected && (
+            <>
+              <FootPointIndicator bodyRig={bodyRig} footName="foot_l" point="heel" color="#bd5b55"
+                onUpdate={(point) => onFootPointUpdate("leftHeel", point)} />
+              <FootPointIndicator bodyRig={bodyRig} footName="foot_l" point="tip" color="#d88960"
+                onUpdate={(point) => onFootPointUpdate("leftTip", point)} />
+              <FootPointIndicator bodyRig={bodyRig} footName="foot_r" point="heel" color="#4d709f"
+                onUpdate={(point) => onFootPointUpdate("rightHeel", point)} />
+              <FootPointIndicator bodyRig={bodyRig} footName="foot_r" point="tip" color="#6d9ac3"
+                onUpdate={(point) => onFootPointUpdate("rightTip", point)} />
+            </>
+          )}
         </group>
       </group>
     </group>
@@ -998,6 +1103,7 @@ function App() {
   const [draftPositions, setDraftPositions] = useState([]);
   const [controlInputDrafts, setControlInputDrafts] = useState({});
   const [previewControl, setPreviewControl] = useState({ type: "motion", key: "leftArmLift" });
+  const [footPoints, setFootPoints] = useState({});
   const [newMoveName, setNewMoveName] = useState("");
   const [selectedMoveId, setSelectedMoveId] = useState("");
   const [newTitle, setNewTitle] = useState("");
@@ -1006,6 +1112,7 @@ function App() {
   const danceDialog = useRef(null);
   const toastTimer = useRef(null);
   const animationClock = useRef({ startedAt: 0, duration: 1 });
+  const footAnchorRegistry = useRef(new Map());
 
   const dance = dances.find((item) => item.id === danceId) ?? dances[0];
   const activeFigure = dance.figures[Math.min(stepIndex, dance.figures.length - 1)];
@@ -1067,6 +1174,19 @@ function App() {
     setToast(message);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 3200);
+  }, []);
+
+  const updateFootPoint = useCallback((key, point) => {
+    setFootPoints((current) => {
+      const previous = current[key];
+      if (previous &&
+        previous.x.toFixed(2) === point.x.toFixed(2) &&
+        previous.y.toFixed(2) === point.y.toFixed(2) &&
+        previous.z.toFixed(2) === point.z.toFixed(2)) {
+        return current;
+      }
+      return { ...current, [key]: point };
+    });
   }, []);
 
   const persistKeyframe = useCallback((keyframeId, pose, positions) => {
@@ -1403,6 +1523,111 @@ function App() {
       const nextPose = { ...draftPose, [control.key]: nextValue };
       setDraftPose(nextPose);
     }
+  };
+
+  const updateDancerPositionAtKeyframe = (keyframeId, nextPosition) => {
+    if (selectedDancerIndex < 0 || !selectedDancerId) return;
+    updateDance((current) => {
+      const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
+      if (figureIndex < 0) return current;
+      const figure = current.figures[figureIndex];
+      const existingFrame = figure.motion?.keyframes?.find((frame) => frame.id === keyframeId);
+      const progress = keyframeProgress(figure.motion, keyframeId);
+      const currentPose = {
+        ...MOTION_DEFAULTS,
+        ...(existingFrame?.poses?.[selectedDancerIndex]
+          ?? motionPoseAt(figure.motion, selectedDancerIndex, progress)),
+      };
+      const positions = (existingFrame?.positions
+        ?? figurePositionsAt(figure, current.dancers, progress))
+        .map((position) => position.id === selectedDancerId
+          ? { ...position, ...nextPosition, id: selectedDancerId }
+          : position);
+      const keyframe = createMotionKeyframe(
+        figure,
+        current.dancers,
+        keyframeId,
+        selectedDancerIndex,
+        currentPose,
+        positions,
+      );
+      const keyframes = (figure.motion?.keyframes ?? [])
+        .filter((frame) => frame.id !== keyframeId)
+        .concat(keyframe)
+        .sort((a, b) => a.id - b.id);
+      return {
+        ...current,
+        figures: current.figures.map((item, index) => index === figureIndex
+          ? { ...item, motion: { keyframes } }
+          : item),
+      };
+    });
+  };
+
+  const anchorSelectedFootToPrevious = (point) => {
+    if (selectedDancerIndex < 0 || !selectedDancerId || isPlaying) return;
+    const frames = [...(activeFigure.motion?.keyframes ?? [])].sort((a, b) => a.id - b.id);
+    const previousFrame = [...frames].reverse().find((frame) => frame.id < selectedKeyframeId);
+    if (!previousFrame) {
+      announce("Select a keyframe after the first one to anchor a foot point.");
+      return;
+    }
+    const measureFootPoint = footAnchorRegistry.current.get(selectedDancerId);
+    if (!measureFootPoint) {
+      announce("The selected dancer is not ready to measure yet.");
+      return;
+    }
+    const getFrameValues = (frame) => {
+      const progress = keyframeProgress(activeFigure.motion, frame.id);
+      return {
+        pose: {
+          ...MOTION_DEFAULTS,
+          ...(frame.poses?.[selectedDancerIndex]
+            ?? motionPoseAt(activeFigure.motion, selectedDancerIndex, progress)),
+        },
+        position: frame.positions?.find((item) => item.id === selectedDancerId)
+          ?? figurePositionsAt(activeFigure, dance.dancers, progress)
+            .find((item) => item.id === selectedDancerId)
+          ?? { id: selectedDancerId, x: 0, y: 0, z: 0, facing: 0 },
+      };
+    };
+    const currentValues = getFrameValues(
+      frames.find((frame) => frame.id === selectedKeyframeId) ?? {
+        id: selectedKeyframeId,
+        poses: [draftPose],
+        positions: draftPositions,
+      },
+    );
+    const previousValues = getFrameValues(previousFrame);
+    const currentPoint = measureFootPoint(point, currentValues.pose, currentValues.position);
+    const previousPoint = measureFootPoint(point, previousValues.pose, previousValues.position);
+    if (!currentPoint || !previousPoint) {
+      announce("Could not measure the selected foot point.");
+      return;
+    }
+    const nextPosition = {
+      x: THREE.MathUtils.clamp(
+        Number((currentValues.position.x + previousPoint.x - currentPoint.x).toFixed(1)),
+        -3.8,
+        3.8,
+      ),
+      y: THREE.MathUtils.clamp(
+        Number((currentValues.position.y + previousPoint.y - currentPoint.y).toFixed(3)),
+        Y_POSITION_CONTROL.min,
+        Y_POSITION_CONTROL.max,
+      ),
+      z: THREE.MathUtils.clamp(
+        Number((currentValues.position.z + previousPoint.z - currentPoint.z).toFixed(1)),
+        -2.7,
+        2.7,
+      ),
+      facing: currentValues.position.facing ?? 0,
+    };
+    updateDancerPositionAtKeyframe(selectedKeyframeId, nextPosition);
+    setDraftPositions((current) => current.map((position) =>
+      position.id === selectedDancerId ? { ...position, ...nextPosition } : position
+    ));
+    announce(`${point.replace(/([A-Z])/g, " $1").toLowerCase()} anchored to keyframe ${previousFrame.id}.`);
   };
 
   const updatePlacementAtKeyframe = (control, keyframeId, value) => {
@@ -1870,9 +2095,30 @@ function App() {
                 onSelect={setSelectedDancerId} onMove={updateCurrentPlacement} isPlaying={isPlaying}
                 animationClock={animationClock} editorPose={draftPose} editorPositions={draftPositions}
                 editorProgress={editorProgress} groundRequestId={groundRequestId}
-                onGround={groundSelectedModel} useBasePose={useBasePose} />
+                onGround={groundSelectedModel} useBasePose={useBasePose}
+                onFootPointUpdate={updateFootPoint}
+                footAnchorRegistry={footAnchorRegistry} />
               <div className="floor-compass" aria-hidden="true"><span>↑</span><small>N</small></div>
               <div className="floor-caption"><span>3D DANCE FLOOR</span><span>SCROLL TO ZOOM</span></div>
+            </div>
+            <div className="foot-point-readout" aria-label="Selected dancer foot coordinates">
+              {[
+                ["leftHeel", "Left heel", "#bd5b55"],
+                ["leftTip", "Left tip", "#d88960"],
+                ["rightHeel", "Right heel", "#4d709f"],
+                ["rightTip", "Right tip", "#6d9ac3"],
+              ].map(([key, label, color]) => {
+                const point = footPoints[key];
+                return (
+                  <div className="foot-point-readout-item" key={key}>
+                    <span className="foot-point-swatch" style={{ backgroundColor: color }} />
+                    <span>{label}</span>
+                    <strong>{point
+                      ? `X ${point.x.toFixed(2)} · Y ${point.y.toFixed(2)} · Z ${point.z.toFixed(2)}`
+                      : "Waiting for preview"}</strong>
+                  </div>
+                );
+              })}
             </div>
             <div className="dancer-chips" aria-label="Select a dancer">
               {dance.dancers.map((dancer, index) => (
@@ -2020,6 +2266,20 @@ function App() {
                     onClick={() => setGroundRequestId((current) => current + 1)}>
                     Set Y position to floor
                   </button>
+                  <div className="foot-anchor-buttons">
+                    {[
+                      ["leftHeel", "Keep left heel in place"],
+                      ["rightHeel", "Keep right heel in place"],
+                      ["leftTip", "Keep left tip in place"],
+                      ["rightTip", "Keep right tip in place"],
+                    ].map(([point, label]) => (
+                      <button className="keyframe-set-button" type="button" key={point}
+                        disabled={!selectedDancer || isPlaying || selectedKeyframeId <= Math.min(...keyframeSelectorIds)}
+                        onClick={() => anchorSelectedFootToPrevious(point)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </section>
               )}
               <label className="motion-dancer-selector" htmlFor="motion-dancer-selector">
