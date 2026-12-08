@@ -226,7 +226,12 @@ h1, h2, p { margin-top: 0; }
 .motion-spreadsheet .motion-label-cell small { color: #a0a49a; font-size: 7px; font-weight: 400; }
 .motion-spreadsheet tbody .motion-label-cell { background: #fff; }
 .motion-spreadsheet .motion-keyframe-column-cell { background: color-mix(in srgb, var(--keyframe-color) 22%, white); }
+.motion-spreadsheet .selected-keyframe-column { position: relative; z-index: 5; border-left: 2px solid #55745f; border-right: 2px solid #55745f; }
+.motion-spreadsheet thead .selected-keyframe-column { border-top: 2px solid #55745f; }
+.motion-spreadsheet tbody tr:last-child .selected-keyframe-column { border-bottom: 2px solid #55745f; }
 .motion-spreadsheet .motion-group-row th { position: static; padding: 5px 7px; background: #f8f6f0; color: #899184; font-size: 7px; letter-spacing: .08em; text-align: left; text-transform: uppercase; }
+.motion-spreadsheet .motion-group-row .motion-label-cell { position: sticky; left: 0; z-index: 7; background: #f8f6f0; }
+.motion-spreadsheet .motion-group-row .motion-keyframe-column-cell { padding: 5px; }
 .motion-keyframe-header-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .motion-keyframe-title { position: static; z-index: 6; width: 18px; height: 0; max-height: 0; min-width: 0; padding: 0; overflow: hidden; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--keyframe-color) 45%, white); color: #536653; font-size: 8px; opacity: 0; pointer-events: none; text-align: center; writing-mode: vertical-rl; transform: rotate(180deg); transition: height .15s ease, max-height .15s ease, opacity .15s ease, padding .15s ease; }
 .motion-spreadsheet thead tr:hover .motion-keyframe-title,
@@ -234,7 +239,7 @@ h1, h2, p { margin-top: 0; }
 .motion-keyframe-title:disabled, .motion-keyframe-color:disabled { cursor: default; opacity: .55; }
 .motion-keyframe-color { width: 18px; height: 18px; padding: 1px; border: 1px solid #dfe7dd; border-radius: 3px; background: #fff; cursor: pointer; }
 .motion-keyframe-header { min-width: 44px; min-height: 23px; padding: 0 3px; border: 0; border-radius: 4px; background: transparent; color: #778276; cursor: pointer; font-size: 8px; font-weight: 600; }
-.motion-keyframe-header:hover:not(:disabled), .motion-keyframe-header.current { background: #dfeadf; color: #3e5e47; }
+.motion-keyframe-header:hover:not(:disabled), .motion-keyframe-header.current { background: transparent; color: #3e5e47; }
 .motion-keyframe-header.add { border: 1px dashed #b7c8b7; color: #55725b; }
 .motion-keyframe-header:disabled { cursor: default; opacity: .55; }
 .motion-keyframe-remove { width: 18px; height: 20px; padding: 0; border: 0; border-left: 1px solid #e8e8df; background: transparent; color: #a57c70; cursor: pointer; font-size: 12px; }

@@ -361,6 +361,21 @@ function moveMotionCell(event) {
   event.preventDefault();
   nextInput.focus();
   nextInput.select();
+  centerMotionColumn(nextInput);
+}
+
+function centerMotionColumn(element) {
+  const wrapper = element.closest(".motion-spreadsheet-wrap");
+  if (!wrapper) return;
+  const column = element.closest("[data-keyframe-id]") ?? element;
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const columnRect = column.getBoundingClientRect();
+  const centerDelta = columnRect.left + columnRect.width / 2 -
+    (wrapperRect.left + wrapperRect.width / 2);
+  wrapper.scrollTo({
+    left: Math.max(0, wrapper.scrollLeft + centerDelta),
+    behavior: "smooth",
+  });
 }
 
 function rotatePlaces(places, angle, faceOffset = 0) {
@@ -1515,6 +1530,12 @@ function App() {
       dance.dancers,
       progress,
     ));
+    requestAnimationFrame(() => {
+      const wrapper = document.querySelector(".motion-spreadsheet-wrap");
+      const column = [...(wrapper?.querySelectorAll("[data-keyframe-id]") ?? [])]
+        .find((element) => element.dataset.keyframeId === String(keyframeId));
+      if (column) centerMotionColumn(column);
+    });
   };
 
   const updateKeyframeMetadata = (keyframeId, field, value) => {
@@ -2384,7 +2405,12 @@ function App() {
                     <tr>
                       <th className="motion-label-cell" scope="col">Control</th>
                       {motionEditorKeyframes.map((frame) => (
-                        <th key={frame.id} className="motion-keyframe-column-cell" scope="col" style={{ "--keyframe-color": frame.color }}>
+                        <th key={frame.id}
+                          className={`motion-keyframe-column-cell ${selectedKeyframeId === frame.id ? "selected-keyframe-column" : ""}`}
+                          data-keyframe-id={frame.id}
+                          scope="col"
+                          style={{ "--keyframe-color": frame.color }}
+                          onClick={() => selectKeyframe(frame.id)}>
                           <div className="motion-keyframe-header-wrap">
                             <input className="motion-keyframe-title" type="text" maxLength={24}
                               aria-label={`Title for keyframe ${frame.id}`}
@@ -2434,7 +2460,16 @@ function App() {
                       })),
                     ].flatMap((section) => [
                       <tr className="motion-group-row" key={`${section.heading}-heading`}>
-                        <th colSpan={motionEditorKeyframes.length + 2} scope="colgroup">{section.heading}</th>
+                        <th className="motion-label-cell" scope="colgroup">{section.heading}</th>
+                        {motionEditorKeyframes.map((frame) => (
+                          <th
+                            key={frame.id}
+                            className={`motion-keyframe-column-cell ${selectedKeyframeId === frame.id ? "selected-keyframe-column" : ""}`}
+                            style={{ "--keyframe-color": frame.color }}
+                            aria-hidden="true"
+                          />
+                        ))}
+                        <th aria-hidden="true" />
                       </tr>,
                       ...section.controls.map((control) => (
                         <tr key={control.key}>
@@ -2452,7 +2487,10 @@ function App() {
                                 : Number(value.toFixed(control.precision))
                             );
                             return (
-                              <td key={frame.id} className="motion-keyframe-column-cell" style={{ "--keyframe-color": frame.color }}>
+                              <td key={frame.id}
+                                className={`motion-keyframe-column-cell ${selectedKeyframeId === frame.id ? "selected-keyframe-column" : ""}`}
+                                data-keyframe-id={frame.id}
+                                style={{ "--keyframe-color": frame.color }}>
                                 <div className="motion-cell">
                                   <input className="joint-number" type="text" inputMode="decimal"
                                     aria-label={`${control.label}, keyframe ${frame.id} (${control.unit})`}
