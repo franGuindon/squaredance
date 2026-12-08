@@ -225,16 +225,22 @@ h1, h2, p { margin-top: 0; }
 .motion-spreadsheet thead .motion-label-cell { z-index: 4; background: #edf3ec; }
 .motion-spreadsheet .motion-label-cell small { color: #a0a49a; font-size: 7px; font-weight: 400; }
 .motion-spreadsheet tbody .motion-label-cell { background: #fff; }
+.motion-spreadsheet .motion-keyframe-column-cell { background: color-mix(in srgb, var(--keyframe-color) 22%, white); }
 .motion-spreadsheet .motion-group-row th { position: static; padding: 5px 7px; background: #f8f6f0; color: #899184; font-size: 7px; letter-spacing: .08em; text-align: left; text-transform: uppercase; }
-.motion-keyframe-header-wrap { display: flex; align-items: center; justify-content: center; gap: 2px; }
-.motion-keyframe-header { min-width: 54px; min-height: 23px; padding: 0 5px; border: 0; border-radius: 4px; background: transparent; color: #778276; cursor: pointer; font-size: 8px; font-weight: 600; }
+.motion-keyframe-header-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.motion-keyframe-title { position: static; z-index: 6; width: 18px; height: 0; max-height: 0; min-width: 0; padding: 0; overflow: hidden; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--keyframe-color) 45%, white); color: #536653; font-size: 8px; opacity: 0; pointer-events: none; text-align: center; writing-mode: vertical-rl; transform: rotate(180deg); transition: height .15s ease, max-height .15s ease, opacity .15s ease, padding .15s ease; }
+.motion-spreadsheet thead tr:hover .motion-keyframe-title,
+.motion-spreadsheet:has(.motion-keyframe-title:focus) .motion-keyframe-title { height: 74px; max-height: 74px; padding: 3px 2px; border: 1px solid #dfe7dd; opacity: 1; pointer-events: auto; }
+.motion-keyframe-title:disabled, .motion-keyframe-color:disabled { cursor: default; opacity: .55; }
+.motion-keyframe-color { width: 18px; height: 18px; padding: 1px; border: 1px solid #dfe7dd; border-radius: 3px; background: #fff; cursor: pointer; }
+.motion-keyframe-header { min-width: 44px; min-height: 23px; padding: 0 3px; border: 0; border-radius: 4px; background: transparent; color: #778276; cursor: pointer; font-size: 8px; font-weight: 600; }
 .motion-keyframe-header:hover:not(:disabled), .motion-keyframe-header.current { background: #dfeadf; color: #3e5e47; }
 .motion-keyframe-header.add { border: 1px dashed #b7c8b7; color: #55725b; }
 .motion-keyframe-header:disabled { cursor: default; opacity: .55; }
 .motion-keyframe-remove { width: 18px; height: 20px; padding: 0; border: 0; border-left: 1px solid #e8e8df; background: transparent; color: #a57c70; cursor: pointer; font-size: 12px; }
 .motion-keyframe-remove:disabled { cursor: default; opacity: .5; }
-.motion-cell { min-width: 72px; }
-.motion-cell .joint-number { width: 54px; }
+.motion-cell { min-width: 50px; }
+.motion-cell .joint-number { width: 44px; }
 .motion-new-cell { color: #a2aaa0; font-size: 12px; }
 .keyframe-set-button { min-height: 29px; border: 1px solid #dfe7dd; border-radius: 6px; background: #f3f6f1; color: #4a6855; cursor: pointer; font-size: 9px; font-weight: 600; }
 .keyframe-set-button:hover:not(:disabled) { background: #e7efe6; }

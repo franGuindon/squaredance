@@ -85,6 +85,7 @@ const PLACEMENT_CONTROLS = [
   { key: "positionZ", field: "z", label: "Z position", min: -2.7, max: 2.7, step: 0.1, precision: 1, unit: "m" },
   { key: "positionFacing", field: "facing", label: "Facing (Y rotation)", min: 0, max: 359, step: 1, precision: 0, unit: "°" },
 ];
+const KEYFRAME_COLORS = ["#dfeadf", "#e7e1f1", "#f5e5d7", "#dce9ef", "#f1e4e4", "#e8ead7"];
 const COLORS = ["#e77b67", "#468e81", "#dfa84e", "#8d7bb5", "#5482a5", "#cf8099"];
 const APPEARANCES = [
   { skin: "#bd805f", hair: "#33251f", pants: "#35445a", shoes: "#41352f", accent: "#f0d7a2", hairStyle: "short", stature: 1.02 },
@@ -278,6 +279,8 @@ function createMotionKeyframe(figure, dancers, keyframeId, selectedDancerIndex, 
   }
   return {
     id: keyframeId,
+    title: savedFrame?.title ?? String(keyframeId),
+    color: savedFrame?.color ?? KEYFRAME_COLORS[(keyframeId - 1) % KEYFRAME_COLORS.length],
     poses,
     positions: dancers.map((dancer) => {
       const position = positions.find((item) => item.id === dancer.id)
@@ -307,7 +310,16 @@ function normalizeKeyframes(keyframes) {
     usedIds.add(id);
     nextId = Math.max(nextId, id + 1);
     const { time: _legacyTime, ...normalizedFrame } = frame;
-    return { ...normalizedFrame, id };
+    return {
+      ...normalizedFrame,
+      id,
+      title: typeof normalizedFrame.title === "string" && !/^Keyframe \d+$/.test(normalizedFrame.title)
+        ? normalizedFrame.title
+        : String(id),
+      color: /^#[0-9a-f]{6}$/i.test(normalizedFrame.color ?? "")
+        ? normalizedFrame.color
+        : KEYFRAME_COLORS[(id - 1) % KEYFRAME_COLORS.length],
+    };
   });
 }
 
@@ -1169,6 +1181,8 @@ function App() {
     const fallbackPositions = figurePositionsAt(activeFigure, dance.dancers, progress);
     return {
       id,
+      title: frame?.title ?? String(id),
+      color: frame?.color ?? KEYFRAME_COLORS[(id - 1) % KEYFRAME_COLORS.length],
       pose: {
         ...MOTION_DEFAULTS,
         ...(frame?.poses?.[selectedDancerIndex]
@@ -1456,7 +1470,12 @@ function App() {
       draftPose,
       draftPositions,
     );
-    const nextFrame = { ...currentFrame, id: insertedKeyframeId };
+    const nextFrame = {
+      ...currentFrame,
+      id: insertedKeyframeId,
+      title: String(insertedKeyframeId),
+      color: KEYFRAME_COLORS[(insertedKeyframeId - 1) % KEYFRAME_COLORS.length],
+    };
     updateDance((current) => {
       const figureIndex = current.figures.findIndex((figure) => figure.id === activeFigure.id);
       if (figureIndex < 0) return current;
@@ -1496,6 +1515,23 @@ function App() {
       dance.dancers,
       progress,
     ));
+  };
+
+  const updateKeyframeMetadata = (keyframeId, field, value) => {
+    updateDance((current) => ({
+      ...current,
+      figures: current.figures.map((figure, index) => index === stepIndex
+        ? {
+            ...figure,
+            motion: {
+              ...(figure.motion ?? {}),
+              keyframes: (figure.motion?.keyframes ?? []).map((frame) =>
+                frame.id === keyframeId ? { ...frame, [field]: value } : frame
+              ),
+            },
+          }
+        : figure),
+    }));
   };
 
   const removeMotionKeyframe = (keyframeId) => updateDance((current) => ({
@@ -1792,6 +1828,8 @@ function App() {
       gait: activeFigure.gait ?? "walk",
       keyframes: keyframes.map((frame) => ({
         id: frame.id,
+        title: frame.title,
+        color: frame.color,
         poses: dance.dancers.map((_, index) => {
           const { bounce: _legacyBounce, ...pose } = frame.poses[index] ?? {};
           return { ...MOTION_DEFAULTS, ...pose };
@@ -1832,6 +1870,8 @@ function App() {
       motion: {
         keyframes: move.keyframes.map((frame) => ({
           id: frame.id,
+          title: frame.title,
+          color: frame.color,
           poses: dance.dancers.map((_, index) => {
             const { bounce: _legacyBounce, ...pose } = frame.poses[index] ?? {};
             return { ...MOTION_DEFAULTS, ...pose };
@@ -2289,28 +2329,6 @@ function App() {
                   min="0" max={keyframeSelectorIds.length - 1} step="1"
                   value={selectedKeyframeIndex} disabled={isPlaying}
                   onChange={(event) => selectKeyframe(keyframeSelectorIds[Number(event.target.value)])} />
-                <label htmlFor="keyframe-id">Keyframe ID</label>
-                <input id="keyframe-id" className="keyframe-id-input" type="number"
-                  min="1" max={MAX_KEYFRAME_ID} step="1" value={selectedKeyframeId} disabled={isPlaying}
-                  onChange={(event) => {
-                    if (event.target.value === "") return;
-                    selectKeyframe(THREE.MathUtils.clamp(
-                      Math.trunc(Number(event.target.value) || 1),
-                      1,
-                      MAX_KEYFRAME_ID,
-                    ));
-                  }} />
-              </div>
-              <div className="keyframe-markers" aria-label="Animation keyframes">
-                {(activeFigure.motion?.keyframes ?? []).map((frame) => (
-                  <span className="keyframe-marker" key={frame.id}>
-                    <button className={selectedKeyframeId === frame.id ? "current" : ""}
-                      type="button" disabled={isPlaying}
-                      onClick={() => selectKeyframe(frame.id)}>#{frame.id}</button>
-                    <button className="keyframe-remove" type="button" aria-label={`Remove keyframe ${frame.id}`}
-                      disabled={isPlaying} onClick={() => removeMotionKeyframe(frame.id)}>×</button>
-                  </span>
-                ))}
               </div>
               {selectedPlacement && (
                 <section className="joint-control-group placement-control-group">
@@ -2366,8 +2384,19 @@ function App() {
                     <tr>
                       <th className="motion-label-cell" scope="col">Control</th>
                       {motionEditorKeyframes.map((frame) => (
-                        <th key={frame.id} scope="col">
+                        <th key={frame.id} className="motion-keyframe-column-cell" scope="col" style={{ "--keyframe-color": frame.color }}>
                           <div className="motion-keyframe-header-wrap">
+                            <input className="motion-keyframe-title" type="text" maxLength={24}
+                              aria-label={`Title for keyframe ${frame.id}`}
+                              value={frame.title}
+                              disabled={isPlaying}
+                              onFocus={() => selectKeyframe(frame.id)}
+                              onChange={(event) => updateKeyframeMetadata(frame.id, "title", event.target.value)} />
+                            <input className="motion-keyframe-color" type="color"
+                              aria-label={`Color for keyframe ${frame.id}`}
+                              value={frame.color}
+                              disabled={isPlaying}
+                              onChange={(event) => updateKeyframeMetadata(frame.id, "color", event.target.value)} />
                             <button
                               className={selectedKeyframeId === frame.id ? "motion-keyframe-header current" : "motion-keyframe-header"}
                               type="button"
@@ -2423,7 +2452,7 @@ function App() {
                                 : Number(value.toFixed(control.precision))
                             );
                             return (
-                              <td key={frame.id}>
+                              <td key={frame.id} className="motion-keyframe-column-cell" style={{ "--keyframe-color": frame.color }}>
                                 <div className="motion-cell">
                                   <input className="joint-number" type="text" inputMode="decimal"
                                     aria-label={`${control.label}, keyframe ${frame.id} (${control.unit})`}
