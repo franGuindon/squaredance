@@ -1216,6 +1216,7 @@ function App() {
     : previewFrame?.position?.[previewPlacement?.field] ?? 0;
   const otherDancers = dance.dancers.filter((item) => item.id !== selectedDancerId);
   const selectedPartner = otherDancers.find((item) => item.id === partnerId) ?? otherDancers[0];
+  const selectedMove = savedMoves.find((move) => move.id === selectedMoveId);
   const activeHandholds = activeFigure.handholds ?? [];
   const selectedHandsLinked = selectedPartner && activeHandholds.some((hold) =>
     (hold.a === selectedDancerId && hold.aHand === linkHand &&
@@ -1328,7 +1329,7 @@ function App() {
 
   useEffect(() => {
     if (!isPlaying) return undefined;
-    const duration = Math.max(2, (activeFigure.counts || 4) * 60 / tempo) * 1000;
+    const duration = Math.max(0.1, (activeFigure.counts || 4) * 60 / tempo) * 1000;
     const timer = window.setTimeout(() => {
       setStepIndex((current) => {
         if (current >= dance.figures.length - 1) {
@@ -1344,7 +1345,7 @@ function App() {
   useEffect(() => {
     const clock = animationClock.current;
     if (!isPlaying) return undefined;
-    const duration = Math.max(2, (activeFigure.counts || 4) * 60 / tempo) * 1000;
+    const duration = Math.max(0.1, (activeFigure.counts || 4) * 60 / tempo) * 1000;
     clock.startedAt = performance.now();
     clock.duration = duration;
     return undefined;
@@ -1738,6 +1739,78 @@ function App() {
     announce(`${point.replace(/([A-Z])/g, " $1").toLowerCase()} anchored to keyframe ${previousFrame.id}.`);
   };
 
+  const alignSelectedFootToPreviousMotion = (point) => {
+    if (selectedDancerIndex < 0 || !selectedDancerId || isPlaying) return;
+    if (stepIndex <= 0) {
+      announce("This is the first motion in the sequence.");
+      return;
+    }
+    const measureFootPoint = footAnchorRegistry.current.get(selectedDancerId);
+    const previousFigure = dance.figures[stepIndex - 1];
+    if (!measureFootPoint || !previousFigure) {
+      announce("The selected dancer is not ready to measure yet.");
+      return;
+    }
+    const previousPosition = figurePositionsAt(previousFigure, dance.dancers, 1)
+      .find((position) => position.id === selectedDancerId)
+      ?? { id: selectedDancerId, x: 0, y: 0, z: 0, facing: 0 };
+    const previousPose = motionPoseAt(previousFigure.motion, selectedDancerIndex, 1);
+    const currentKeyframes = activeFigure.motion?.keyframes ?? [];
+    const firstFrame = currentKeyframes[0];
+    const currentPosition = firstFrame?.positions?.find((position) => position.id === selectedDancerId)
+      ?? activeFigure.positions.find((position) => position.id === selectedDancerId)
+      ?? { id: selectedDancerId, x: 0, y: 0, z: 0, facing: 0 };
+    const currentPose = firstFrame?.poses?.[selectedDancerIndex]
+      ?? motionPoseAt(activeFigure.motion, selectedDancerIndex, 0);
+    const previousPoint = measureFootPoint(point, previousPose, previousPosition);
+    const currentPoint = measureFootPoint(point, currentPose, currentPosition);
+    if (!previousPoint || !currentPoint) {
+      announce("Could not measure the selected foot point.");
+      return;
+    }
+    const delta = {
+      x: previousPoint.x - currentPoint.x,
+      y: previousPoint.y - currentPoint.y,
+      z: previousPoint.z - currentPoint.z,
+    };
+    updateDance((current) => ({
+      ...current,
+      figures: current.figures.map((figure, index) => {
+        if (index !== stepIndex) return figure;
+        const shiftPosition = (position) => position.id === selectedDancerId
+          ? {
+              ...position,
+              x: THREE.MathUtils.clamp(position.x + delta.x, -3.8, 3.8),
+              y: THREE.MathUtils.clamp((position.y ?? 0) + delta.y, Y_POSITION_CONTROL.min, Y_POSITION_CONTROL.max),
+              z: THREE.MathUtils.clamp(position.z + delta.z, -2.7, 2.7),
+            }
+          : position;
+        return {
+          ...figure,
+          positions: figure.positions.map(shiftPosition),
+          ...(figure.motion ? {
+            motion: {
+              ...figure.motion,
+              keyframes: figure.motion.keyframes.map((frame) => ({
+                ...frame,
+                positions: (frame.positions ?? figure.positions).map(shiftPosition),
+              })),
+            },
+          } : {}),
+        };
+      }),
+    }));
+    setDraftPositions((current) => current.map(shiftPosition => shiftPosition.id === selectedDancerId
+      ? {
+          ...shiftPosition,
+          x: THREE.MathUtils.clamp(shiftPosition.x + delta.x, -3.8, 3.8),
+          y: THREE.MathUtils.clamp((shiftPosition.y ?? 0) + delta.y, Y_POSITION_CONTROL.min, Y_POSITION_CONTROL.max),
+          z: THREE.MathUtils.clamp(shiftPosition.z + delta.z, -2.7, 2.7),
+        }
+      : shiftPosition));
+    announce(`${point.replace(/([A-Z])/g, " $1").toLowerCase()} aligned to the previous motion.`);
+  };
+
   const updatePlacementAtKeyframe = (control, keyframeId, value) => {
     if (selectedDancerIndex < 0 || !selectedDancerId) return;
     const numericValue = Number(value);
@@ -1840,13 +1913,24 @@ function App() {
       announce("Add at least one keyframe before saving an animation.");
       return;
     }
-    const basePositions = draftPositions.length ? draftPositions : activeFigure.positions;
+    const firstFrame = keyframes[0];
+    const firstFramePositions = figurePositionsAt(
+      activeFigure,
+      dance.dancers,
+      keyframeProgress(activeFigure.motion, firstFrame.id),
+    );
+    const firstPositions = dance.dancers.map((dancer, index) =>
+      firstFrame.positions?.find((position) => position.id === dancer.id)
+      ?? firstFramePositions[index]
+      ?? { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 }
+    );
     const move = {
       id: makeId(),
       name,
       counts: activeFigure.counts || 8,
       note: activeFigure.note ?? "",
       gait: activeFigure.gait ?? "walk",
+      positionMode: "offset",
       keyframes: keyframes.map((frame) => ({
         id: frame.id,
         title: frame.title,
@@ -1855,18 +1939,45 @@ function App() {
           const { bounce: _legacyBounce, ...pose } = frame.poses[index] ?? {};
           return { ...MOTION_DEFAULTS, ...pose };
         }),
-        positions: dance.dancers.map((dancer) => ({
-          id: dancer.id,
-          y: frame.positions?.find((position) => position.id === dancer.id)?.y
-            ?? basePositions.find((position) => position.id === dancer.id)?.y
-            ?? 0,
-        })),
+        positions: dance.dancers.map((dancer, index) => {
+          const firstPosition = firstPositions[index];
+          const framePosition = frame.positions?.find((position) => position.id === dancer.id)
+            ?? firstPosition;
+          const firstFacing = firstPosition.facing ?? 0;
+          const frameFacing = framePosition.facing ?? firstFacing;
+          return {
+            id: dancer.id,
+            x: (framePosition.x ?? 0) - (firstPosition.x ?? 0),
+            y: (framePosition.y ?? 0) - (firstPosition.y ?? 0),
+            z: (framePosition.z ?? 0) - (firstPosition.z ?? 0),
+            facing: THREE.MathUtils.euclideanModulo(
+              frameFacing - firstFacing + 180,
+              360,
+            ) - 180,
+          };
+        }),
       })),
     };
     setSavedMoves((current) => [...current, move]);
     setSelectedMoveId(move.id);
     setNewMoveName("");
     announce(`“${move.name}” saved to your animation library.`);
+  };
+
+  const updateMotionCounts = (value) => {
+    const counts = THREE.MathUtils.clamp(Math.trunc(Number(value) || 1), 1, 128);
+    if (selectedMoveId) {
+      setSavedMoves((current) => current.map((move) =>
+        move.id === selectedMoveId ? { ...move, counts } : move
+      ));
+      return;
+    }
+    updateDance((current) => ({
+      ...current,
+      figures: current.figures.map((figure, index) =>
+        index === stepIndex ? { ...figure, counts } : figure
+      ),
+    }));
   };
 
   const insertSavedMove = () => {
@@ -1876,7 +1987,7 @@ function App() {
       announce("This saved animation has no keyframes to insert.");
       return;
     }
-    const basePositions = draftPositions.length ? draftPositions : activeFigure.positions;
+    const basePositions = figurePositionsAt(activeFigure, dance.dancers, 1);
     const firstFrame = move.keyframes[0];
     const nextFigure = {
       id: makeId(),
@@ -1900,13 +2011,25 @@ function App() {
           positions: dance.dancers.map((dancer, index) => {
             const base = basePositions.find((position) => position.id === dancer.id)
               ?? { id: dancer.id, x: 0, y: 0, z: 0, facing: 0 };
-            const storedY = frame.positions?.find((position) => position.id === dancer.id)?.y;
-            const firstStoredY = firstFrame.positions?.find((position) => position.id === dancer.id)?.y;
+            const storedPosition = frame.positions?.find((position) => position.id === dancer.id);
+            const firstStoredPosition = firstFrame.positions?.find((position) => position.id === dancer.id);
             const legacyBounce = Number(frame.poses[index]?.bounce ?? 0);
+            if (move.positionMode === "offset" && storedPosition) {
+              return {
+                ...base,
+                x: (base.x ?? 0) + (storedPosition.x ?? 0),
+                y: (base.y ?? 0) + (storedPosition.y ?? 0),
+                z: (base.z ?? 0) + (storedPosition.z ?? 0),
+                facing: THREE.MathUtils.euclideanModulo(
+                  (base.facing ?? 0) + (storedPosition.facing ?? 0),
+                  360,
+                ),
+              };
+            }
             return {
               ...base,
-              y: Number.isFinite(storedY)
-                ? (base.y ?? 0) + storedY - (Number.isFinite(firstStoredY) ? firstStoredY : storedY)
+              y: Number.isFinite(storedPosition?.y)
+                ? (base.y ?? 0) + storedPosition.y - (Number.isFinite(firstStoredPosition?.y) ? firstStoredPosition.y : storedPosition.y)
                 : (base.y ?? 0) + (Number.isFinite(legacyBounce) ? legacyBounce / 100 : 0),
             };
           }),
@@ -2374,6 +2497,26 @@ function App() {
                       </button>
                     ))}
                   </div>
+                  {stepIndex > 0 && (
+                    <>
+                      <h3>Align to previous motion</h3>
+                      <p className="movement-help">Shift this motion so the selected foot starts where it ended in the previous motion.</p>
+                      <div className="foot-anchor-buttons">
+                        {[
+                          ["leftHeel", "Align left heel"],
+                          ["rightHeel", "Align right heel"],
+                          ["leftTip", "Align left toe"],
+                          ["rightTip", "Align right toe"],
+                        ].map(([point, label]) => (
+                          <button className="keyframe-set-button" type="button" key={`sequence-${point}`}
+                            disabled={!selectedDancer || isPlaying}
+                            onClick={() => alignSelectedFootToPreviousMotion(point)}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </section>
               )}
               <label className="motion-dancer-selector" htmlFor="motion-dancer-selector">
@@ -2548,6 +2691,12 @@ function App() {
                 <input aria-label="Animation name" value={newMoveName} maxLength={48}
                   placeholder="Name this move"
                   onChange={(event) => setNewMoveName(event.target.value)} />
+                <label className="motion-counts-control" htmlFor="motion-counts">
+                  Motion length
+                  <span><input id="motion-counts" type="number" min="1" max="128"
+                    value={(selectedMove?.counts ?? activeFigure.counts) || 8}
+                    onChange={(event) => updateMotionCounts(event.target.value)} /> counts</span>
+                </label>
                 <button className="link-hands-button" type="button"
                   disabled={!activeFigure.motion?.keyframes?.length}
                   onClick={saveAnimation}>Save current motion</button>
