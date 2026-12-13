@@ -2238,30 +2238,14 @@ function App() {
     <div className="studio">
       <header className="studio-header">
         <a className="wordmark" href="/" aria-label="Dance Studio home">
-          <span className="wordmark-icon" aria-hidden="true">✳</span>
-          <span>step<span className="wordmark-light">by</span>step</span>
+          <span><span className="wordmark-light">Dance</span>Studio</span>
         </a>
-        <nav className="header-nav" aria-label="Main navigation">
-          <a className="active" href="/">Studio</a>
-          <a href="#how-it-works">How it works</a>
-        </nav>
         <div className={`save-state ${saveStatus === "Save failed" ? "save-error" : ""}`}>
           <span className="save-dot"></span><span>{saveStatus}</span>
         </div>
       </header>
 
       <main>
-        <section className="page-heading">
-          <div>
-            <p className="eyebrow">YOUR DANCE WORKSHOP</p>
-            <h1>Make a little <em>magic.</em></h1>
-            <p className="page-intro">Arrange your dancers, learn a figure, then string the whole dance together.</p>
-          </div>
-          <button className="button button-dark" type="button" onClick={openNewDance}>
-            <span aria-hidden="true">＋</span> New choreography
-          </button>
-        </section>
-
         <div className="workbench">
           <aside className="library panel">
             <div className="panel-top">
@@ -2765,10 +2749,6 @@ function App() {
             </div>
           </aside>
         </div>
-        <footer id="how-it-works" className="studio-footer">
-          <span>Made for curious feet and happy sets.</span>
-          <span>Dance, learn, repeat <span aria-hidden="true">✳</span></span>
-        </footer>
       </main>
       {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
 
