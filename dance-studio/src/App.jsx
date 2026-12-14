@@ -1,4 +1,4 @@
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { Html, OrbitControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/addons/utils/SkeletonUtils.js";
@@ -604,7 +604,7 @@ function cloneDance(source, title) {
   };
 }
 
-function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorProgress, groundRequestId, onGround, onSelect, onMove, isPlaying, animationClock, useBasePose, onFootPointUpdate, footAnchorRegistry }) {
+function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorProgress, groundRequestId, onGround, onSelect, isPlaying, animationClock, useBasePose, onFootPointUpdate, footAnchorRegistry }) {
   const groupRegistry = useRef(new Map());
   const dancerById = useMemo(
     () => new Map(dance.dancers.map((dancer) => [dancer.id, dancer])),
@@ -685,7 +685,6 @@ function Floor({ dance, figure, selectedId, editorPose, editorPositions, editorP
             isPlaying={isPlaying}
             useBasePose={useBasePose}
             onSelect={onSelect}
-            onMove={onMove}
             onFootPointUpdate={onFootPointUpdate}
             footAnchorRegistry={footAnchorRegistry}
           />
@@ -792,10 +791,9 @@ function FootPointIndicator({ bodyRig, footName, point, color, onUpdate }) {
   );
 }
 
-function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgress, groundRequestId, onGround, pose, motion: customMotion, animationClock, handTargets, groupRegistry, gait, isPlaying, useBasePose, onSelect, onMove, onFootPointUpdate, footAnchorRegistry }) {
+function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgress, groundRequestId, onGround, pose, motion: customMotion, animationClock, handTargets, groupRegistry, gait, isPlaying, useBasePose, onSelect, onFootPointUpdate, footAnchorRegistry }) {
   const group = useRef();
   const bodyRig = useRef();
-  const dragging = useRef(false);
   const initialized = useRef(false);
   const activeAction = useRef(null);
   const pendingDispose = useRef(null);
@@ -804,9 +802,6 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
     left: { z: 0, y: 0, elbow: 0 },
     right: { z: 0, y: 0, elbow: 0 },
   });
-  const target = useMemo(() => new THREE.Vector3(), []);
-  const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
-  const { invalidate } = useThree();
   const { scene, animations } = useGLTF("/models/ual-standard.glb");
   const model = useMemo(() => {
     const cloned = cloneSkeleton(scene);
@@ -972,9 +967,6 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
       const position = motionPositionAt(customMotion, dancer.id, place, progress);
       current.position.set(position.x, position.y ?? 0, position.z);
       current.rotation.y = THREE.MathUtils.degToRad(position.facing);
-    } else if (dragging.current) {
-      current.position.set(place.x, place.y ?? 0, place.z);
-      current.rotation.y = THREE.MathUtils.degToRad(place.facing);
     } else {
       current.position.set(place.x, place.y ?? 0, place.z);
       current.rotation.y = THREE.MathUtils.degToRad(place.facing);
@@ -1066,38 +1058,7 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
         onGround(dancer.id, getYPositionForFloor(group.current, bodyRig.current, FLOOR_LEVEL));
       }
     }
-    if (dragging.current) invalidate();
   });
-
-  const moveOnFloor = (event) => {
-    if (!dragging.current) return;
-    event.ray.intersectPlane(plane, target);
-    onMove(dancer.id, {
-      x: THREE.MathUtils.clamp(target.x, -3.8, 3.8),
-      z: THREE.MathUtils.clamp(target.z, -2.7, 2.7),
-    });
-  };
-  const pointerProps = {
-    onPointerOver: (event) => {
-      event.stopPropagation();
-      document.body.style.cursor = "grab";
-    },
-    onPointerOut: () => { document.body.style.cursor = "auto"; },
-    onPointerDown: (event) => {
-      event.stopPropagation();
-      dragging.current = true;
-      event.target.setPointerCapture?.(event.pointerId);
-      onSelect(dancer.id);
-      document.body.style.cursor = "grabbing";
-    },
-    onPointerMove: moveOnFloor,
-    onPointerUp: (event) => {
-      event.stopPropagation();
-      dragging.current = false;
-      event.target.releasePointerCapture?.(event.pointerId);
-      document.body.style.cursor = "auto";
-    },
-  };
 
   return (
     <group ref={registerGroup}>
@@ -1107,7 +1068,7 @@ function Dancer({ dancer, dancerIndex, place, selected, editorPose, editorProgre
           <meshBasicMaterial color="#31493e" />
         </mesh>
       )}
-      <group {...pointerProps}>
+      <group>
         <group
           ref={bodyRig}
           scale={dancerAppearance(dancer).stature}
@@ -1343,8 +1304,8 @@ function App() {
   }, [activeFigure.counts, dance.figures.length, isPlaying, stepIndex, tempo]);
 
   useEffect(() => {
-    const clock = animationClock.current;
     if (!isPlaying) return undefined;
+    const clock = animationClock.current;
     const duration = Math.max(0.1, (activeFigure.counts || 4) * 60 / tempo) * 1000;
     clock.startedAt = performance.now();
     clock.duration = duration;
@@ -2306,7 +2267,7 @@ function App() {
             <div className="floor-toolbar">
               <div className="floor-toolbar-label">
                 <span className="live-pill"><span></span> LIVE FLOOR</span>
-                <span className="floor-hint">Drag a doll to move · drag empty floor to orbit</span>
+                <span className="floor-hint">Click a doll to select · drag empty floor to orbit</span>
               </div>
               <div className="floor-actions">
                 <button className="text-button" type="button" onClick={addDancer}>＋ Add dancer</button>
@@ -2315,7 +2276,7 @@ function App() {
             </div>
             <div className="floor-wrap">
               <Floor dance={dance} figure={activeFigure} selectedId={selectedDancerId}
-                onSelect={setSelectedDancerId} onMove={updateCurrentPlacement} isPlaying={isPlaying}
+                onSelect={setSelectedDancerId} isPlaying={isPlaying}
                 animationClock={animationClock} editorPose={draftPose} editorPositions={draftPositions}
                 editorProgress={editorProgress} groundRequestId={groundRequestId}
                 onGround={groundSelectedModel} useBasePose={useBasePose}
